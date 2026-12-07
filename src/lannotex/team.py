@@ -31,6 +31,8 @@ MAX_IMAGE = 256*1024*1024
 # Validating a polygon can cost O(n²) for a contrived shape; bound what one request can ask for.
 MAX_VERTICES = 50_000
 MAX_CONNECTIONS = 64
+# One computer cannot take every slot, so a single bad peer cannot lock the others out.
+MAX_PER_PEER = 8
 SOCKET_TIMEOUT = 15
 # Keep in step with workers.FORMATS. Importing workers here would pull Qt into the headless host.
 IMAGE_SUFFIXES = ('.jpg', '.jpeg', '.png', '.webp', '.tif', '.tiff', '.bmp')
@@ -72,7 +74,7 @@ class TeamServer(ThreadingHTTPServer):
             if not project.setting('project_id'): project.set_setting('project_id',str(uuid.uuid4()))
             project.team_epoch()
         finally: project.close()
-        self.slots=threading.BoundedSemaphore(MAX_CONNECTIONS)
+        self.peers={}; self.peers_lock=threading.Lock()  # open connections per client address
         self.thread=None
         # Last, so nothing above can fail with the port already bound.
         super().__init__((host,port),TeamHandler)
@@ -93,15 +95,24 @@ class TeamServer(ThreadingHTTPServer):
         return sock,address
 
     def process_request(self, request, client_address):
-        if not self.slots.acquire(blocking=False):
-            self.shutdown_request(request); return  # Full: refuse at once instead of queueing threads.
+        peer=client_address[0]
+        with self.peers_lock:
+            full=sum(self.peers.values())>=MAX_CONNECTIONS or self.peers.get(peer,0)>=MAX_PER_PEER
+            if not full: self.peers[peer]=self.peers.get(peer,0)+1
+        if full:
+            self.shutdown_request(request); return  # Refuse at once instead of queueing threads.
         try: super().process_request(request,client_address)
         except BaseException:
-            self.slots.release(); raise
+            self._release(peer); raise
 
     def process_request_thread(self, request, client_address):
         try: super().process_request_thread(request,client_address)
-        finally: self.slots.release()
+        finally: self._release(client_address[0])
+
+    def _release(self, peer):
+        with self.peers_lock:
+            if self.peers.get(peer,0)<=1: self.peers.pop(peer,None)
+            else: self.peers[peer]-=1
 
     def handle_error(self, request, client_address): pass  # Failed handshakes and resets are routine; never print peers.
 

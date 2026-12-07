@@ -25,3 +25,11 @@ disclosure timeline. Reports are handled confidentially.
 - Labelme import validates image dimensions against the annotation metadata and
   rejects mismatches before writing anything.
 - `PRAGMA integrity_check` is run before restoring any backup.
+- Team hosting is the one feature that listens on the network, and only after you start
+  it. Every request needs a per-reviewer bearer token, stored on the host as a SHA-256
+  hash; tokens and image names are never logged. Images are addressed by project id, never
+  by path. The host drops idle connections after 15 seconds, caps connections per computer
+  and in total, bounds request size and polygon complexity, and runs TLS handshakes off the
+  accept loop. `--cert` without `--key` (or the reverse) is refused rather than served as
+  plain HTTP. Plain HTTP hosting is meant for a trusted LAN or VPN; see
+  [docs/TEAM.md](docs/TEAM.md).

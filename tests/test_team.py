@@ -388,10 +388,13 @@ def test_an_idle_connection_is_dropped_and_cannot_hold_a_thread(team,monkeypatch
     assert a.request('/meta')['reviewer']=='Alice'
 
 
-def test_connections_are_bounded_and_the_surplus_is_refused_at_once(team):
+@pytest.mark.parametrize('limit',['MAX_PER_PEER','MAX_CONNECTIONS'])
+def test_connections_are_bounded_and_the_surplus_is_refused_at_once(team,monkeypatch,limit):
     root,ident,a,b=team
+    monkeypatch.setattr(team_module,'MAX_PER_PEER',4); monkeypatch.setattr(team_module,'MAX_CONNECTIONS',4)
+    monkeypatch.setattr(team_module,limit,100)  # so the other limit is the one that refuses
     port=int(a.url.rsplit(':',1)[1])
-    held=[socket.create_connection(('127.0.0.1',port)) for _ in range(team_module.MAX_CONNECTIONS)]
+    held=[socket.create_connection(('127.0.0.1',port)) for _ in range(4)]
     try:
         time.sleep(.3)
         started=time.monotonic()

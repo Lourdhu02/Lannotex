@@ -67,8 +67,8 @@ def build_parser():
     host.add_argument('project')
     host.add_argument('--bind', default='127.0.0.1', help='use 0.0.0.0 to accept LAN connections')
     host.add_argument('--port', type=int, default=8765)
-    host.add_argument('--cert', help='TLS certificate PEM')
-    host.add_argument('--key', help='TLS private key PEM')
+    host.add_argument('--cert', help='TLS certificate PEM; needs --key')
+    host.add_argument('--key', help='TLS private key PEM; needs --cert')
     invite = sub.add_parser('invite', help='create a reviewer token on a project host')
     invite.add_argument('project')
     invite.add_argument('name')
@@ -138,12 +138,34 @@ def main(argv=None):
         return 0
     if args.command == 'invite':
         from .team import add_member
-        print(add_member(args.project, args.name))
+        try:
+            token = add_member(args.project, args.name)
+        except (OSError, ValueError) as error:
+            return _fail(error)
+        print(token)
         return 0
     if args.command == 'host':
+        import ipaddress
+        # Half a TLS configuration must stop here, never start a plain HTTP host.
+        if bool(args.cert) != bool(args.key):
+            parser.error('--cert and --key must be given together')
+        if not 0 <= args.port <= 65535:
+            parser.error('--port must be between 0 and 65535')
         from .team import TeamServer
-        server = TeamServer(args.project,args.bind,args.port,args.cert,args.key)
-        print(f"Team host listening on {args.bind}:{server.server_address[1]}. Ctrl+C stops hosting.")
+        try:
+            server = TeamServer(args.project,args.bind,args.port,args.cert,args.key)
+        except (OSError, ValueError) as error:
+            # A missing project, a port in use, an unreadable certificate.
+            return _fail(error)
+        scheme = 'https' if args.cert else 'http'
+        # Flushed, so a script that started the host with --port 0 can read the port from a pipe.
+        print(f"Team host listening on {scheme}://{args.bind}:{server.server_address[1]}. Ctrl+C stops hosting.", flush=True)
+        try: local = args.bind == 'localhost' or ipaddress.ip_address(args.bind).is_loopback
+        except ValueError: local = False
+        if not args.cert and not local:
+            print('lannotex: warning: this host accepts connections from other computers over plain HTTP. '
+                  'Reviewer tokens and annotations are not encrypted; use it only on a network you trust, '
+                  'or pass --cert and --key.', file=sys.stderr, flush=True)
         try: server.serve_forever()
         except KeyboardInterrupt: pass
         finally: server.server_close()
