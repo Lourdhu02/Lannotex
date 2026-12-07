@@ -2,7 +2,7 @@
 from copy import deepcopy
 import math
 from PIL import Image
-from PySide6.QtCore import QPointF, QRectF, QSizeF, Qt, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSizeF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 from .domain import Annotation, validate, validate_cached
@@ -13,6 +13,9 @@ CACHE_LIMIT = 8192
 MAX_PIXEL_SCALE = 64
 GRID_FROM_SCALE = 12
 MINIMAP = QSizeF(200, 140)
+CLOSE_RADIUS = 8      # px: a click this near the first vertex closes the polygon
+REPEAT_RADIUS = 3     # px: a click this near the last vertex is a double press, not a new vertex
+EDGE_RADIUS = 12      # px: a double-click this near an edge inserts a vertex
 
 
 def build_lut(brightness=0, contrast=0, gamma=1.):
@@ -39,6 +42,7 @@ class Canvas(QWidget):
     zoomed = Signal(int)
     message = Signal(str)
     tiles_wanted = Signal()
+    mode_changed = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -117,11 +121,13 @@ class Canvas(QWidget):
 
     def set_zoom(self, zoom, anchor=None):
         if self.image is None: return
-        top = MAX_PIXEL_SCALE * self.source[0] / (self.image.width() * self.base_scale())
+        actual = self.source[0] / (self.image.width() * self.base_scale())
+        top = MAX_PIXEL_SCALE * actual
         anchor = anchor if anchor is not None else QPointF(self.width()/2, self.height()/2)
         before = self.image_rect()
         u = (anchor.x()-before.x())/before.width(); v = (anchor.y()-before.y())/before.height()
-        self.zoom = max(.1, min(max(1., top), zoom))
+        # A tiny image fits the window at well over 10x, so 100% lies below the usual floor.
+        self.zoom = max(min(.1, actual), min(max(1., top), zoom))
         after = self.image_rect()
         self.pan += QPointF(anchor.x()-(after.x()+u*after.width()), anchor.y()-(after.y()+v*after.height()))
         self.zoomed.emit(round(self.source_scale()*100))
@@ -146,10 +152,21 @@ class Canvas(QWidget):
     def toggle_grid(self): self.show_grid = not self.show_grid; self.update()
 
     def set_annotations(self, annotations):
+        before = next((a for a in self.annotations if a.id == self.selection), None)
         self.annotations = deepcopy(annotations)
         self._polygons.clear()
         self._boxes.clear()
-        if not any(a.id == self.selection for a in annotations): self.select(None)
+        after = next((a for a in self.annotations if a.id == self.selection), None)
+        if after is None: self.select(None)
+        elif self.vertex is not None and (before is None or len(self.vertices(before)) != len(self.vertices(after))):
+            # The remembered index would now point at a different vertex, or past the end.
+            self.vertex = None
+        self.update()
+
+    def reset_tile_request(self):
+        """Ask for tiles again on the next paint. A request made while another image's build
+        was still winding down is dropped by the app, and nothing else would repeat it."""
+        self.tiles_requested = False
         self.update()
 
     def visible_bounds(self, rect):
@@ -185,10 +202,20 @@ class Canvas(QWidget):
         self._polygons[id(a)] = (a, key, poly)
         return poly
 
-    def set_mode(self, mode):
-        self.cancel()
+    def mode_cursor(self):
+        if self.space: return Qt.OpenHandCursor
+        return Qt.CrossCursor if self.mode in ('box', 'polygon') else Qt.ArrowCursor
+
+    def _apply_mode(self, mode):
+        changed = mode != self.mode
         self.mode = mode
-        self.setCursor(Qt.CrossCursor if mode in ('box', 'polygon') else Qt.ArrowCursor)
+        self.setCursor(self.mode_cursor())
+        if changed: self.mode_changed.emit(mode)
+
+    def set_mode(self, mode):
+        self._reset_drawing()
+        self._apply_mode(mode)
+        self.update()
         self.setFocus()
 
     def select(self, ident):
@@ -329,7 +356,10 @@ class Canvas(QWidget):
         for row in range(first_row, last_row + 1):
             for col in range(first_col, last_col + 1):
                 tile = self.tiles.get(pyramid, level, col, row)
-                if tile is None: continue
+                if tile is None:
+                    # A finished level with an unreadable tile was just invalidated: ask for a rebuild.
+                    if not pyramid.has_level(level): self.tiles_requested = False
+                    continue
                 if self.lut is not None: tile = apply_lut(tile, self.lut)
                 x0, y0 = col * TILE / width, row * TILE / height
                 x1 = min(1., (col * TILE + tile.width()) / width)
@@ -345,12 +375,14 @@ class Canvas(QWidget):
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing, False)
         painter.setPen(QPen(QColor(16, 16, 16, 120), 1))
+        # Rows use their own pitch: the preview's aspect is rounded, so the x pitch drifts down the image.
+        pitch = r.height()/self.source[1] if self.source else scale
         first_x = math.floor((visible.left()-r.left())/scale); last_x = math.ceil((visible.right()-r.left())/scale)
-        first_y = math.floor((visible.top()-r.top())/scale); last_y = math.ceil((visible.bottom()-r.top())/scale)
+        first_y = math.floor((visible.top()-r.top())/pitch); last_y = math.ceil((visible.bottom()-r.top())/pitch)
         for i in range(first_x, last_x+1):
             x = r.left()+i*scale; painter.drawLine(QPointF(x, visible.top()), QPointF(x, visible.bottom()))
         for j in range(first_y, last_y+1):
-            y = r.top()+j*scale; painter.drawLine(QPointF(visible.left(), y), QPointF(visible.right(), y))
+            y = r.top()+j*pitch; painter.drawLine(QPointF(visible.left(), y), QPointF(visible.right(), y))
         painter.restore()
 
     def draw_minimap(self, painter, r):
@@ -383,15 +415,26 @@ class Canvas(QWidget):
 
     def wheelEvent(self, event):
         if self.image is None: return
-        self.zoom_by(1.15 if event.angleDelta().y() > 0 else 1/1.15, event.position())
+        steps = event.angleDelta().y()/120
+        # Horizontal scrolling and the zero-delta events a touchpad sends are not a zoom.
+        if not steps: event.ignore(); return
+        self.zoom_by(1.15 ** max(-4., min(4., steps)), event.position())
 
     def mousePressEvent(self, event):
         self.setFocus()
         if self.image is None: return
+        # One gesture at a time: a second button must not replace or finish the drag in progress.
+        if self.drag:
+            if event.button() != self.drag.get('button'): return
+            self.drag = None; self.preview = None  # its release never arrived; start over
+        if self.minimap_drag:
+            if event.button() != Qt.LeftButton: return
+            self.minimap_drag = False
         if event.button() == Qt.LeftButton and self.minimap_rect.contains(event.position()):
             self.minimap_drag = True; self.minimap_jump(event.position()); return
         if event.button() == Qt.MiddleButton or (self.space and event.button() == Qt.LeftButton):
-            self.drag = {'kind':'pan','start':event.position(),'pan':QPointF(self.pan)}
+            self.preview = None
+            self.drag = {'kind':'pan','start':event.position(),'pan':QPointF(self.pan),'button':event.button()}
             self.setCursor(Qt.ClosedHandCursor)
             return
         if event.button() != Qt.LeftButton or not self.image_rect().contains(event.position()): return
@@ -400,9 +443,12 @@ class Canvas(QWidget):
             if not self.label:
                 self.message.emit('Add and select a label before drawing.'); return
             if self.mode == 'polygon':
+                if len(self.points) >= 3 and self._near(self.points[0], event.position(), CLOSE_RADIUS):
+                    self.finish_polygon(); return
+                if self.points and self._near(self.points[-1], event.position(), REPEAT_RADIUS): return
                 if len(self.points) >= 1000: self.message.emit('A polygon supports up to 1000 vertices.'); return
                 self.points.append(p); self.update(); return
-            self.drag = {'kind':'draw','start':p}
+            self.drag = {'kind':'draw','start':p,'button':event.button()}
             return
         chosen = next((a for a in self.annotations if a.id == self.selection), None)
         if chosen:
@@ -410,7 +456,7 @@ class Canvas(QWidget):
                 q = self.screen(vertex)
                 if math.hypot(q.x()-event.position().x(),q.y()-event.position().y()) < 10:
                     self.vertex = i
-                    self.drag = {'kind':'vertex','start':p,'original':deepcopy(chosen),'vertex':i}
+                    self.drag = {'kind':'vertex','start':p,'original':deepcopy(chosen),'vertex':i,'button':event.button()}
                     self.update(); return
         rect = self.image_rect()
         for a in reversed(self.annotations):
@@ -419,9 +465,27 @@ class Canvas(QWidget):
                 continue
             if self.screen_polygon(a, rect).containsPoint(event.position(), Qt.OddEvenFill):
                 self.select(a.id)
-                self.drag = {'kind':'move','start':p,'original':deepcopy(a)}
+                self.drag = {'kind':'move','start':p,'original':deepcopy(a),'button':event.button()}
                 return
+        # Just outside the selected polygon but on its outline: keep it selected, so the
+        # double-click that adds a vertex still has something to add it to.
+        if chosen and chosen.kind == 'polygon' and self._nearest_edge(chosen, event.position())[0] < EDGE_RADIUS: return
         self.select(None)
+
+    def _near(self, point, pos, radius):
+        q = self.screen(point)
+        return math.hypot(q.x()-pos.x(), q.y()-pos.y()) <= radius
+
+    def _nearest_edge(self, a, pos):
+        """(distance in px, edge index, normalized point on that edge) for a polygon."""
+        best = (math.inf, 0, None)
+        for i, (p,q) in enumerate(zip(a.geometry,a.geometry[1:]+a.geometry[:1])):
+            u,v = self.screen(p),self.screen(q)
+            dx,dy = v.x()-u.x(),v.y()-u.y()
+            t = max(0,min(1,((pos.x()-u.x())*dx+(pos.y()-u.y())*dy)/max(1e-8,dx*dx+dy*dy)))
+            distance = math.hypot(pos.x()-u.x()-t*dx,pos.y()-u.y()-t*dy)
+            if distance < best[0]: best = (distance,i,[p[0]+t*(q[0]-p[0]),p[1]+t*(q[1]-p[1])])
+        return best
 
     def mouseMoveEvent(self, event):
         if self.minimap_drag: self.minimap_jump(event.position()); return
@@ -433,8 +497,7 @@ class Canvas(QWidget):
         if d['kind'] == 'draw':
             x,y = d['start']
             a = Annotation(self.label, 'box', [min(x,p[0]),min(y,p[1]),max(x,p[0]),max(y,p[1])])
-            if self.redraw_id: a.id = self.redraw_id
-            self.preview = [b for b in self.annotations if b.id != a.id]+[a]
+            self.preview = self._placed(a)
         else:
             a = deepcopy(d['original'])
             if d['kind'] == 'move':
@@ -451,46 +514,60 @@ class Canvas(QWidget):
         self.update()
 
     def mouseReleaseEvent(self, event):
-        if self.minimap_drag: self.minimap_drag = False; return
-        if not self.drag: return
+        if self.minimap_drag:
+            if event.button() == Qt.LeftButton: self.minimap_drag = False
+            return
+        if not self.drag or event.button() != self.drag.get('button', event.button()): return
         kind = self.drag['kind']
         self.drag = None
-        if kind == 'pan': self.setCursor(Qt.OpenHandCursor if self.space else Qt.ArrowCursor); return
+        if kind == 'pan': self.preview = None; self.setCursor(self.mode_cursor()); self.update(); return
         if self.preview is not None:
             labels = set(self.colors)
             errors = [error for a in self.preview for error in validate_cached(a, labels)]
             if errors: self.message.emit(errors[0])
             else:
-                if kind == 'draw': self.selection = self.preview[-1].id
+                redrawn = kind == 'draw' and self.redraw_id is not None
+                if kind == 'draw': self.selection = self.redraw_id or self.preview[-1].id
                 self.edited.emit(deepcopy(self.preview))
                 self.selected.emit(self.selection)
                 self.redraw_id = None
+                # The replacement is drawn: back to Select, or the next drag draws another shape.
+                if redrawn: self._apply_mode('select')
         self.preview = None
         self.update()
+
+    def _placed(self, a):
+        """The annotations with a newly drawn shape added; a redraw replaces its original in
+        place, so the shape keeps its number and its position in the stacking order."""
+        if self.redraw_id is None: return self.annotations+[a]
+        a.id = self.redraw_id
+        if not any(b.id == a.id for b in self.annotations): return self.annotations+[a]
+        return [a if b.id == a.id else b for b in self.annotations]
 
     def finish_polygon(self):
         if not self.points: return
         a = Annotation(self.label,'polygon',deepcopy(self.points))
-        if self.redraw_id: a.id = self.redraw_id
+        redrawn = self.redraw_id is not None
+        placed = self._placed(a)
         errors = validate(a, set(self.colors))
         if errors: self.message.emit(errors[0]); return
         self.selection = a.id
-        self.edited.emit([b for b in self.annotations if b.id != a.id]+[a])
+        self.points = []; self.redraw_id = None
+        self.edited.emit(placed)
         self.selected.emit(a.id)
-        self.points = []; self.redraw_id = None; self.update()
+        if redrawn: self._apply_mode('select')
+        self.update()
+
+    def remove_last_point(self):
+        """Step back one vertex of the polygon being drawn."""
+        if self.points: self.points.pop(); self.update()
 
     def mouseDoubleClickEvent(self, event):
         if self.mode != 'select' or self.image is None: return
         a = next((deepcopy(x) for x in self.annotations if x.id == self.selection and x.kind == 'polygon'), None)
         if a is None: return
-        pos = event.position(); best = None
-        for i, (p,q) in enumerate(zip(a.geometry,a.geometry[1:]+a.geometry[:1])):
-            u,v = self.screen(p),self.screen(q)
-            dx,dy = v.x()-u.x(),v.y()-u.y()
-            t = max(0,min(1,((pos.x()-u.x())*dx+(pos.y()-u.y())*dy)/max(1e-8,dx*dx+dy*dy)))
-            distance = math.hypot(pos.x()-u.x()-t*dx,pos.y()-u.y()-t*dy)
-            if best is None or distance < best[0]: best = (distance,i,[p[0]+t*(q[0]-p[0]),p[1]+t*(q[1]-p[1])])
-        if best and best[0] < 12:
+        best = self._nearest_edge(a, event.position())
+        if best[0] < EDGE_RADIUS:
             a.geometry.insert(best[1]+1,best[2])
             if not validate(a,set(self.colors)): self.edited.emit([a if b.id==a.id else b for b in self.annotations])
         self.drag = None
@@ -498,6 +575,7 @@ class Canvas(QWidget):
     def delete_vertex(self):
         a = next((deepcopy(x) for x in self.annotations if x.id == self.selection and x.kind=='polygon'), None)
         if a is None or self.vertex is None: return
+        if not 0 <= self.vertex < len(a.geometry): self.vertex = None; self.update(); return
         if len(a.geometry) <= 3: self.message.emit('A polygon must retain at least three vertices.'); return
         a.geometry.pop(self.vertex)
         errors = validate(a,set(self.colors))
@@ -511,21 +589,48 @@ class Canvas(QWidget):
             self.set_mode(a.kind); self.redraw_id = a.id; self.label = a.label
             self.message.emit('Draw the replacement. Escape keeps the original annotation.')
 
-    def cancel(self):
+    def _reset_drawing(self):
         self.points = []; self.drag = None; self.preview = None; self.redraw_id = None
+
+    def cancel(self):
+        redrawing = self.redraw_id is not None
+        self._reset_drawing()
+        # Escape during a redraw keeps the original and hands the Select tool back.
+        if redrawing: self._apply_mode('select')
+        else: self.setCursor(self.mode_cursor())
         self.update()
+
+    def event(self, event):
+        # Claim Backspace while a polygon is being drawn, ahead of any window shortcut on it.
+        if event.type() == QEvent.ShortcutOverride and event.key() == Qt.Key_Backspace and self.points:
+            event.accept(); return True
+        return super().event(event)
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_Space:
-            self.space = True; self.setCursor(Qt.OpenHandCursor); event.accept(); return
+            if not event.isAutoRepeat():
+                self.space = True
+                if not self.drag: self.setCursor(Qt.OpenHandCursor)
+            event.accept(); return
+        if event.key() == Qt.Key_Backspace and self.points:
+            self.remove_last_point(); event.accept(); return
         super().keyPressEvent(event)
 
     def keyReleaseEvent(self, event):
         if event.key() == Qt.Key_Space:
-            self.space = False; self.setCursor(Qt.ArrowCursor); event.accept(); return
+            # X11 sends a release with every auto-repeat while the key is still held.
+            if not event.isAutoRepeat():
+                self.space = False
+                if not self.drag: self.setCursor(self.mode_cursor())
+            event.accept(); return
         super().keyReleaseEvent(event)
 
     def focusOutEvent(self, event):
+        # The release that would end a gesture may never arrive. Drop the gesture, but keep the
+        # vertices of a polygon in progress: losing focus is not a reason to lose the drawing.
         self.space = False
-        if self.drag: self.cancel()
+        self.minimap_drag = False
+        if self.drag or self.preview is not None:
+            self.drag = None; self.preview = None; self.update()
+        self.setCursor(self.mode_cursor())
         super().focusOutEvent(event)
