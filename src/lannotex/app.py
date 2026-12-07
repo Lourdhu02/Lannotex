@@ -795,12 +795,15 @@ class Main(QMainWindow):
             if details: self.show_report('Import summary',text+'\n\n'+'\n\n'.join(details))
             self.notice(text)
         elif self.job_kind=='export':
-            parts=[f"Included: {result['included']}",f"Unlabeled included: {result['unlabeled']}",
-                   f"Skipped images: {result['skipped']}",
-                   f"Annotations unsupported by this format: {result['unsupported_annotations']}"]
+            parts=[f"Included: {result['included']}",f"Skipped images: {result['skipped']}"]
+            for key,text in (('unlabeled_included','Unlabeled images included'),
+                             ('unlabeled','Unlabeled images left out'),
+                             ('excluded','Images left out, nothing this format can hold'),
+                             ('unsupported_annotations','Annotations unsupported by this format')):
+                if result.get(key): parts.append(f'{text}: {result[key]}')
             if result.get('split'): parts.append('Split: '+', '.join(f'{k} {v}' for k,v in result['split'].items()))
             parts.append(f"Cancelled: {result.get('cancelled',False)}")
-            self.show_report('Export summary','\n'.join(parts)+f"\n\n{result['path']}\n\n"+'\n'.join(result['errors']))
+            self.show_report('Export summary','\n'.join(parts)+f"\n\n{result['path']}\n\n"+'\n'.join(result['errors']+result.get('warnings',[])))
         elif self.job_kind=='analysis': self.analysis_result(result)
         elif self.job_kind=='backup': self.notice(f'Backup saved: {result}')
         elif self.job_kind=='join': self.pending_team=result

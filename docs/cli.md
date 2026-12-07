@@ -57,13 +57,16 @@ Prints a JSON health report to stdout:
   "classes": 0,
   "distribution": {"car": 3900, "person": 630},
   "problems": ["images/0412.jpg: Missing source image"],
+  "problems_truncated": 0,
+  "cancelled": false,
   "drafts": 2
 }
 ```
 
-`problems` lists up to 200 images with validation errors or missing files. Progress goes
-to stderr, so stdout stays valid JSON. For example, you can fail a CI job when problems
-exist:
+`problems` lists up to 200 images that an export would skip, with the reason: validation
+errors, a missing file, missing dimensions or an unsaved recovery draft. `problems_truncated`
+counts any beyond the first 200. Progress goes to stderr, so stdout stays valid JSON. For
+example, you can fail a CI job when problems exist:
 
 ```bash
 lannotex analyze ./my-dataset | python -c "import json,sys; sys.exit(bool(json.load(sys.stdin)['problems']))"
@@ -78,12 +81,15 @@ lannotex export ./my-dataset ./exports --format "YOLO boxes"
 | Option | Values |
 | --- | --- |
 | `--format` | `Labelme JSON` (default), `YOLO boxes`, `YOLO segments`, `Pascal VOC`, `COCO JSON`, `Classification CSV`, `Native JSONL` |
-| `--split` | Divide a YOLO export into train/val/test at 80/10/10 |
+| `--split` | Divide a YOLO export into train/val/test at 80/10/10. An error with any other format |
 | `--seed` | Seed for `--split` (default `0`), so a split can be reproduced |
+| `--link` | Hard-link images into the export instead of copying them. Saves space, but a tool that rewrites an exported image then rewrites your original |
 
-The command prints the export folder and the number of images included. Skipped images
-and their reasons go to stderr. See [Import & export](guide/import-export.md) for the
-output layout.
+The command prints the export folder and the number of images included. Counts of images
+that were skipped or left out, warnings, and the reason for each skipped image go to stderr.
+The exit code is `0` when the export was written, even if some images were skipped, and `1`
+when it could not run at all, for example when the folder is not a project. See
+[Import & export](guide/import-export.md) for the output layout.
 
 ## `lannotex invite`
 

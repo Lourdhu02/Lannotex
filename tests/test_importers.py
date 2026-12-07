@@ -126,8 +126,8 @@ def test_yolo_segments_round_trip(tmp_path):
     project = Project(target, create=False)
     try:
         shapes = project.load_annotations(project.images()[0]["id"])
-        assert [a.kind for a in shapes] == ["polygon"]
-        assert len(shapes[0].geometry) == 3
+        assert [a.kind for a in shapes] == ["polygon", "polygon"]
+        assert sorted(len(a.geometry) for a in shapes) == [3, 4], "the box travels as its four corners"
     finally:
         project.close()
 

@@ -30,18 +30,42 @@ Lannotex-export-1a2b3c4d/
 ```
 
 Images are **referenced, not copied**, except for YOLO, Pascal VOC and COCO, whose layouts
-expect the images beside the annotations. Those are hard-linked when the export is on the same
-drive, so they take no extra space, and copied otherwise. Your originals are never modified.
+expect the images beside the annotations. Those are **copied**, so nothing a training tool does
+to the export can touch your originals.
+
+To save disk space, `lannotex export --link` hard-links the images instead of copying them
+(falling back to a copy across drives). A hard link *is* the original file under a second name:
+a tool that rewrites an exported image in place rewrites your original too. Only use it with
+tools you know leave images alone.
 
 ### What gets skipped
 
 An image is left out of the export, and listed in `manifest.json`, if:
 
 - its source file is missing,
+- its stored width or height is not positive,
 - an annotation fails validation, or
 - it has an unsaved recovery draft. Save it first.
 
-Run **View → Analysis** or `lannotex analyze` beforehand to find these images.
+Run **View → Analysis** or `lannotex analyze` beforehand to find these images: it lists exactly
+the images an export will skip, with the same reasons. If one image cannot be written (a full
+disk, a permission error), it is listed and the export carries on with the rest.
+
+**Native JSONL** is the exception, because it is your backup: an image whose file has gone
+missing, or that has a recovery draft, is still exported with its saved annotations and noted
+under `warnings` in `manifest.json`. It also writes `labels.json`, the labels with their colours.
+
+### What the detection formats leave out
+
+YOLO, COCO and Pascal VOC read an image with no objects as "nothing to find here", so only
+images you marked **No target objects** are exported that way. Two kinds of image are left out
+instead, and counted in the summary and in `manifest.json`:
+
+- `unlabeled`: images you have not annotated yet.
+- `excluded`: images that only carry image classes, which these formats cannot hold.
+
+Shapes are converted rather than dropped: **YOLO boxes** and **Pascal VOC** write a polygon as
+its bounding box, and **YOLO segments** writes a box as its four corners.
 
 ### YOLO: ready to train
 
@@ -59,8 +83,8 @@ Lannotex-export-1a2b3c4d/
 yolo detect train data=Lannotex-export-1a2b3c4d/data.yaml model=yolo11n.pt
 ```
 
-- Images are **hard-linked** into `images/` when the export is on the same drive, so they
-  take no extra space. Otherwise they're copied. Your originals are never modified.
+- Images are **copied** into `images/`. Pass `--link` to hard-link them instead; see above
+  for what that risks.
 - Images marked **No target objects** get an empty label file, so YOLO learns them as
   background.
 - Images you haven't annotated yet are **left out**. If they were included, YOLO would
@@ -68,11 +92,16 @@ yolo detect train data=Lannotex-export-1a2b3c4d/data.yaml model=yolo11n.pt
 - Answer **yes** to the split prompt (or pass `--split` on the command line) to divide the
   export into `train`, `val` and `test` at 80/10/10. Each image's set is derived from its id
   and the seed, so the same project and seed always produce the same split, and re-exporting
-  never moves an image between sets. `--seed` changes it.
+  a growing dataset keeps each image in its set. `--seed` changes it. The seed is recorded in
+  `manifest.json`.
 - Without a split, every image goes in one set and `train` and `val` both point at it. That is
   fine for a smoke test and useless for measuring accuracy.
 - On a dataset too small for the ratio to give every set an image, one image is moved into
-  `val` (and `test`) anyway, because YOLO will not train against an empty validation set.
+  the empty set anyway, because YOLO will not train against an empty `train` or `val`. With
+  two images you get one in each and an empty `test`. The moved images are listed under
+  `rebalanced` in `manifest.json`. Once the dataset has grown enough to fill every set
+  unaided, they go back to the set their id gives them. This is the one case where an image
+  changes set between exports.
 - If you move the export folder, update `path:` in `data.yaml`.
 
 ## Importing annotations
