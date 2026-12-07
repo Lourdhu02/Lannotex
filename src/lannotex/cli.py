@@ -132,8 +132,14 @@ def main(argv=None):
         print(json.dumps(result, indent=2))
         return 0
     if args.command == 'new':
+        import sqlite3
         from .storage import Project
-        Project(args.folder, create=True).close()
+        if (Path(args.folder) / 'project.sqlite3').exists():
+            return _fail(f'A project already exists at {Path(args.folder).resolve()}')
+        try:
+            Project(args.folder, create=True).close()
+        except (OSError, ValueError, sqlite3.Error) as error:
+            return _fail(error)
         print(f'Created project at {Path(args.folder).resolve()}')
         return 0
     if args.command == 'invite':

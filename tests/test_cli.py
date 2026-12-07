@@ -149,3 +149,16 @@ def test_host_banner_names_the_scheme_and_warns_about_plain_http_on_the_network(
     assert main(["host", str(tmp_path), "--bind", "0.0.0.0", "--cert", "c.pem", "--key", "k.pem"]) == 0
     captured = capsys.readouterr()
     assert "https://0.0.0.0:4321" in captured.out and captured.err == ""
+
+
+def test_new_refuses_an_existing_project_and_a_bad_folder(tmp_path, capsys):
+    root = tmp_path / "proj"
+    assert main(["new", str(root)]) == 0
+    capsys.readouterr()
+    assert main(["new", str(root)]) == 1
+    assert "A project already exists" in capsys.readouterr().err
+    blocker = tmp_path / "file"
+    blocker.write_text("not a folder")
+    assert main(["new", str(blocker)]) == 1
+    captured = capsys.readouterr()
+    assert "lannotex: error:" in captured.err and "Traceback" not in captured.err

@@ -1127,9 +1127,15 @@ class Main(QMainWindow):
         if result['conflicts']:
             self.notice(f"{len(result['conflicts'])} image conflict(s). Open Team → resolve to choose a version.")
             self.sync_button.setText('Resolve conflicts')
+        elif result.get('rejected'):
+            # The host refused a save; it is not retried until edited, so say why and where to settle it.
+            first=result['rejected'][0]
+            self.notice(f"The host refused {len(result['rejected'])} save(s): {first['message']} Open Team to settle them.")
+            self.sync_button.setText('Resolve conflicts')
         else:
             queued=self.project.conn.execute('SELECT COUNT(*) FROM team_links WHERE dirty=1').fetchone()[0]
-            self.notice('Team synced · '+result['meta']['reviewer'])
+            skipped=result.get('skipped') or []
+            self.notice('Team synced · '+result['meta']['reviewer']+(f" · {len(skipped)} image(s) could not be fetched: {skipped[0]['message']}" if skipped else ''))
             if not self.dirty: self.set_save_state('Queued for sync' if queued else 'Synced to team')
 
     @Slot(str)
@@ -1246,6 +1252,11 @@ class Main(QMainWindow):
         conflicts=QListWidget(); layout.addWidget(conflicts)
         for row in self.project.conn.execute('SELECT images.id,images.path FROM team_links JOIN images ON images.id=team_links.image_id WHERE conflict=1'):
             item=QListWidgetItem(Path(row['path']).name); item.setData(Qt.UserRole,row['id']); conflicts.addItem(item)
+        for ident,entry in (self.project.setting('team_rejected',{}) or {}).items():
+            row=self.project.image(int(ident))
+            if row is None: continue
+            item=QListWidgetItem(f"{Path(row['path']).name} — refused by the host: {entry.get('message','')}")
+            item.setData(Qt.UserRole,row['id']); conflicts.addItem(item)
         if not conflicts.count(): layout.addWidget(label('No conflicts. Each saved image is synchronized in the background.'))
         def reconnect():
             dialog.accept(); self.join_team()
