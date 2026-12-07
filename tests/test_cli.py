@@ -97,3 +97,55 @@ def test_import_reports_failures_with_an_exit_code_and_no_traceback(tmp_path, ca
     assert main(["import", str(root), str(source)]) == 1, "nothing imported and something wrong"
     captured = capsys.readouterr()
     assert "Imported 0 images" in captured.out and "gone.jpg" in captured.err
+
+
+def test_invite_prints_a_token_or_one_clear_error(tmp_path, capsys):
+    root = tmp_path / "proj"
+    Project(root).close()
+    assert main(["invite", str(root), "Alice"]) == 0
+    assert len(capsys.readouterr().out.strip()) > 30
+    for arguments in (["invite", str(root), "alice"], ["invite", str(root), "  "], ["invite", str(tmp_path / "none"), "Bob"]):
+        assert main(arguments) == 1
+        captured = capsys.readouterr()
+        assert captured.out == "" and captured.err.startswith("lannotex: error: ") and captured.err.count("\n") == 1
+
+
+def test_host_refuses_bad_arguments_before_binding(tmp_path, capsys):
+    import socket
+
+    root = tmp_path / "proj"
+    Project(root).close()
+    for arguments in (["--key", "k.pem"], ["--cert", "c.pem"], ["--port", "99999"]):
+        with pytest.raises(SystemExit) as exc:
+            main(["host", str(root), *arguments])
+        assert exc.value.code == 2
+    capsys.readouterr()
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen(1)
+        assert main(["host", str(root), "--port", str(taken.getsockname()[1])]) == 1
+    assert capsys.readouterr().err.startswith("lannotex: error: ")
+    assert main(["host", str(tmp_path / "none")]) == 1
+    assert main(["host", str(root), "--cert", str(tmp_path / "no.pem"), "--key", str(tmp_path / "no.key")]) == 1
+    captured = capsys.readouterr()
+    assert "Traceback" not in captured.err and "listening" not in captured.out
+
+
+def test_host_banner_names_the_scheme_and_warns_about_plain_http_on_the_network(tmp_path, capsys, monkeypatch):
+    from lannotex import team
+
+    class Quiet:
+        server_address = ("", 4321)
+        def __init__(self, *arguments): pass
+        def serve_forever(self): raise KeyboardInterrupt
+        def server_close(self): pass
+
+    monkeypatch.setattr(team, "TeamServer", Quiet)
+    assert main(["host", str(tmp_path)]) == 0
+    captured = capsys.readouterr()
+    assert "http://127.0.0.1:4321" in captured.out and captured.err == ""
+    assert main(["host", str(tmp_path), "--bind", "0.0.0.0"]) == 0
+    assert "plain HTTP" in capsys.readouterr().err
+    assert main(["host", str(tmp_path), "--bind", "0.0.0.0", "--cert", "c.pem", "--key", "k.pem"]) == 0
+    captured = capsys.readouterr()
+    assert "https://0.0.0.0:4321" in captured.out and captured.err == ""

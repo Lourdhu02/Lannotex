@@ -271,6 +271,15 @@ class Project:
                               (image_id,actor,current[0]+1,audit,int(negative)))
             if self.setting('team_remote'):
                 self.conn.execute('UPDATE team_links SET dirty=1 WHERE image_id=?',(image_id,))
+            return current[0]+1
+
+    def team_epoch(self):
+        """Identifies one unbroken history of this database. Restoring a backup starts a new
+        one, because revisions and the change sequence go backwards and get reused."""
+        epoch = self.setting('team_epoch')
+        if not epoch:
+            epoch = os.urandom(8).hex(); self.set_setting('team_epoch', epoch)
+        return epoch
 
     def setting(self, key, default=None):
         row = self.conn.execute('SELECT value FROM settings WHERE key=?', (key,)).fetchone()
@@ -338,6 +347,7 @@ class Project:
         restored = None
         try:
             restored=cls(folder,create=False)
+            restored.set_setting('team_epoch', os.urandom(8).hex())
             old_root=restored.setting('backup_source_root')
             if old_root:
                 with restored.conn:
