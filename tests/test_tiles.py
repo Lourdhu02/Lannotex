@@ -139,3 +139,100 @@ def test_prune_drops_whole_pyramids(tmp_path, qt):
     assert before > 0
     assert prune(root, budget=0) == 0
     assert not list(root.rglob("*.jpg"))
+
+
+def build(pyramid):
+    return pyramid.build(threading.Event(), lambda value, message: None)
+
+
+@pytest.mark.parametrize("size", [(2049, 2047), (1025, 3), (513, 1), (3, 3000), (1601, 999)])
+def test_level_sizes_match_the_tiles_on_disk(tmp_path, qt, size):
+    path = source_image(tmp_path, *size)
+    pyramid = Pyramid(path, *size, tmp_path / "cache")
+    build(pyramid)
+    assert pyramid.complete()
+    assert max(pyramid.level_size(pyramid.levels - 1)) <= TILE
+    for level in range(pyramid.levels):
+        width, height = pyramid.level_size(level)
+        cols, rows = pyramid.grid(level)
+        with Image.open(pyramid.tile_path(level, cols - 1, rows - 1)) as last:
+            assert ((cols - 1) * TILE + last.width, (rows - 1) * TILE + last.height) == (width, height)
+        composed = pyramid.compose(level)
+        assert (composed.width(), composed.height()) == (width, height)
+
+
+def test_unreadable_tile_invalidates_its_level_and_is_rebuilt(tmp_path, qt):
+    path = source_image(tmp_path, 1700, 900)
+    root = tmp_path / "cache"
+    pyramid = Pyramid(path, 1700, 900, root)
+    build(pyramid)
+    level = pyramid.preview_level(max_edge=1024)
+    pyramid.tile_path(level, 0, 0).write_bytes(b"")
+
+    assert pyramid.compose(level) is None
+    assert not pyramid.complete() and not pyramid.has_level(level)
+    assert not pyramid.tile_path(level, 0, 0).exists()
+    reopened = Pyramid(path, 1700, 900, root)
+    assert not reopened.complete(), "the manifest must stop claiming the damaged level"
+    build(reopened)
+    assert reopened.complete() and reopened.compose(level) is not None
+
+    reopened.tile_path(0, 1, 0).unlink()
+    cache = TileCache()
+    assert cache.get(reopened, 0, 1, 0) is None
+    assert not reopened.has_level(0) and not Pyramid(path, 1700, 900, root).complete()
+    assert cache.get(reopened, 0, 0, 0) is not None, "other tiles stay usable meanwhile"
+
+
+@pytest.mark.parametrize("text", ["[]", "null", '"x"', '{"levels":5}', "{", ""])
+def test_malformed_manifest_means_nothing_is_built(tmp_path, qt, text):
+    path = source_image(tmp_path, 1200, 800)
+    pyramid = Pyramid(path, 1200, 800, tmp_path / "cache")
+    pyramid.folder.mkdir(parents=True)
+    pyramid.manifest.write_text(text, encoding="utf-8")
+    again = Pyramid(path, 1200, 800, tmp_path / "cache")
+    assert not again.complete() and again._done == set()
+
+
+def test_manifest_levels_are_checked_exactly(tmp_path, qt):
+    path = source_image(tmp_path, 1200, 800)
+    pyramid = Pyramid(path, 1200, 800, tmp_path / "cache")
+    assert pyramid.levels == 3
+    pyramid.folder.mkdir(parents=True)
+    pyramid.manifest.write_text('{"width":1200,"height":800,"levels":[0,1,7,null,"2",true]}', encoding="utf-8")
+    again = Pyramid(path, 1200, 800, tmp_path / "cache")
+    assert again._done == {0, 1} and not again.complete()
+
+
+def test_build_refuses_a_size_that_does_not_match_the_file(tmp_path, qt):
+    path = source_image(tmp_path, 400, 300)
+    stale = Pyramid(path, 1600, 1200, tmp_path / "cache")
+    with pytest.raises(ValueError, match="400 × 300"):
+        build(stale)
+    assert not stale.complete() and not list(stale.folder.rglob("*.jpg"))
+
+
+def test_cancel_before_decoding_writes_nothing(tmp_path, qt):
+    path = source_image(tmp_path, 1600, 1600)
+    pyramid = Pyramid(path, 1600, 1600, tmp_path / "cache")
+    cancel = threading.Event()
+    cancel.set()
+    assert pyramid.build(cancel, lambda value, message: None)["cancelled"]
+    assert not list(pyramid.folder.rglob("*.jpg"))
+
+
+def test_prune_keeps_the_pyramid_viewed_last(tmp_path, qt):
+    root = tmp_path / "cache"
+    pyramids = []
+    for i in range(3):
+        path = source_image(tmp_path, 1200, 1200, f"img{i}.png")
+        pyramid = Pyramid(path, 1200, 1200, root)
+        build(pyramid)
+        os.utime(pyramid.folder, (1000 + i, 1000 + i))
+        pyramids.append(pyramid)
+    assert TileCache().get(pyramids[0], 0, 0, 0) is not None  # the oldest build, viewed just now
+    size = sum(f.stat().st_size for f in pyramids[0].folder.rglob("*.jpg"))
+    prune(root, budget=size)
+    assert pyramids[0].folder.is_dir() and not pyramids[1].folder.exists() and not pyramids[2].folder.exists()
+    (root / "stray.txt").write_text("not a pyramid")
+    assert prune(root, budget=0) == 0
