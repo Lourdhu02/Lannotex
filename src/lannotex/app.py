@@ -767,8 +767,8 @@ class Main(QMainWindow):
 
     def import_annotation_dialog(self,folder=False):
         if not self.project or self.job or self.project.setting('team_remote'): return
-        if folder: path=QFileDialog.getExistingDirectory(self,'Import a LabelMe folder (subfolders included)')
-        else: path,_=QFileDialog.getOpenFileName(self,'Import Labelme JSON or native annotations.jsonl','','Annotations (*.json *.jsonl)')
+        if folder: path=QFileDialog.getExistingDirectory(self,'Import a LabelMe, COCO, YOLO or Pascal VOC folder (subfolders included)')
+        else: path,_=QFileDialog.getOpenFileName(self,'Import LabelMe or COCO JSON, Pascal VOC XML, YOLO data.yaml or native annotations.jsonl','','Annotations (*.json *.jsonl *.xml *.yaml *.yml *.JSON *.JSONL *.XML *.YAML *.YML);;All files (*)')
         if path and self.save():
             root=self.project.root; self.start_job('annotations',lambda cancel,progress:import_annotations(root,path,cancel,progress))
 
