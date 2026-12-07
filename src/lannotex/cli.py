@@ -53,7 +53,7 @@ def build_parser():
 
     imp = sub.add_parser('import', help='import annotations from another tool into a project')
     imp.add_argument('project', help='project folder that contains project.sqlite3')
-    imp.add_argument('source', help='a file or dataset folder: LabelMe, COCO, YOLO, Pascal VOC or native JSONL')
+    imp.add_argument('source', help='a file or dataset folder: LabelMe, COCO, YOLO (folder or data.yaml), Pascal VOC or native JSONL')
     imp.add_argument('--format', choices=['auto', 'labelme', 'coco', 'yolo', 'voc', 'native'], default='auto',
                      help='override the detected format (default: %(default)s)')
 
@@ -108,13 +108,21 @@ def main(argv=None):
         return 0
     if args.command == 'import':
         from .importers import import_annotations
-        result = import_annotations(args.project, args.source, _cancel(), _progress, fmt=args.format)
+        try:
+            result = import_annotations(args.project, args.source, _cancel(), _progress, fmt=args.format)
+        except (OSError, ValueError) as error:
+            # A missing project or source, or a source the format cannot describe: say so, no traceback.
+            print(f'lannotex import: {error}', file=sys.stderr)
+            return 1
         print(f"Imported {result['added']} images as {result['format']}")
         for reason, count in sorted(result.get('skipped_shapes', {}).items()):
             print(f'  skipped {count}: {reason}', file=sys.stderr)
+        for reason, count in sorted(result.get('adjusted_shapes', {}).items()):
+            print(f'  adjusted {count}: {reason}', file=sys.stderr)
         if result['errors']:
             print('\n'.join(result['errors']), file=sys.stderr)
-        return 0
+        # Nothing arrived and something went wrong: a script must not read that as success.
+        return 1 if result['errors'] and not result['added'] else 0
     if args.command == 'analyze':
         from .exporters import analyze
         try:

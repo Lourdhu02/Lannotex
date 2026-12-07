@@ -49,32 +49,62 @@ def circle_polygon(center, edge, w, h, sides=32):
     return points
 
 
-def parse_labelme(data, skipped=None):
+def parse_labelme(data, skipped=None, adjusted=None):
     """Return (annotations, negative). Shapes Lannotex cannot represent, or invalid ones, are dropped
-    and counted in `skipped` (a Counter) instead of rejecting the whole file."""
-    w,h = data['imageWidth'],data['imageHeight']
-    if not isinstance(w,(int,float)) or not isinstance(h,(int,float)) or w<=0 or h<=0:
+    and counted in `skipped` (a Counter) instead of rejecting the whole file. Shapes that reach
+    past the image edge are clamped to it and counted in `adjusted`."""
+    w,h = data.get('imageWidth'),data.get('imageHeight')
+    if w is None or h is None: raise ValueError('Labelme file has no image dimensions')
+    if isinstance(w,bool) or isinstance(h,bool) or not isinstance(w,(int,float)) or not isinstance(h,(int,float)) or w<=0 or h<=0:
         raise ValueError('Labelme image dimensions must be positive')
     skipped = Counter() if skipped is None else skipped
-    annotations = []
-    for shape in data.get('shapes',[]):
-        raw = shape.get('points') or []
-        pts = [[x/w,y/h] for x,y in raw]
+    adjusted = Counter() if adjusted is None else adjusted
+    annotations = []; used = set()
+    for shape in data.get('shapes') or []:
+        if not isinstance(shape,dict):
+            skipped['shapes that are not objects'] += 1; continue
         kind = shape.get('shape_type') or 'polygon'
-        if kind == 'rectangle' and len(pts)==2:
-            geometry = [min(pts[0][0],pts[1][0]),min(pts[0][1],pts[1][1]),max(pts[0][0],pts[1][0]),max(pts[0][1],pts[1][1])]
+        label = shape.get('label')
+        label = '' if label is None else str(label).strip()
+        if not label or len(label) > 120:
+            skipped[f'{kind} shapes without a usable label'] += 1; continue
+        raw = shape.get('points') or []
+        try:
+            raw = [[float(x),float(y)] for x,y in raw]
+            if not all(math.isfinite(n) for p in raw for n in p): raise ValueError
+        except (TypeError,ValueError):
+            skipped[f'{kind} shapes with unreadable points'] += 1; continue
+        # More than a pixel outside is worth telling the user about; rounding noise is not.
+        outside = any(x < -1 or y < -1 or x > w+1 or y > h+1 for x,y in raw)
+        pts = [[min(1.,max(0.,x/w)),min(1.,max(0.,y/h))] for x,y in raw]
+        if kind == 'rectangle' and len(pts) in (2,4):
+            # Two opposite corners, or the four corners some tools write; either way the extent.
+            xs = [p[0] for p in pts]; ys = [p[1] for p in pts]
+            geometry = [min(xs),min(ys),max(xs),max(ys)]
             kind = 'box'
-        elif kind in ('polygon', 'rotation'): geometry = pts; kind = 'polygon'
-        elif kind == 'circle' and len(raw)==2: geometry = circle_polygon(raw[0], raw[1], w, h); kind = 'polygon'
+        elif kind in ('polygon', 'rotation'):
+            if len(pts) > 3 and pts[0] == pts[-1]: pts.pop()  # a closed ring repeats its first vertex
+            geometry = pts; kind = 'polygon'
+        elif kind == 'circle' and len(raw)==2:
+            geometry = circle_polygon(raw[0], raw[1], w, h); kind = 'polygon'; outside = False
         else:
             skipped[f'{kind} shapes (not supported yet)'] += 1; continue
-        a = Annotation(shape['label'],kind,geometry,shape.get('lannotex_id') or shape.get('labelreview_id') or str(uuid.uuid4()))
+        ident = shape.get('lannotex_id') or shape.get('labelreview_id')
+        # A hand-copied shape keeps its id; two shapes cannot share one.
+        if not isinstance(ident,str) or not ident.strip() or ident in used: ident = str(uuid.uuid4())
+        a = Annotation(label,kind,geometry,ident)
         problems = validate(a, {a.label})
         if problems: skipped[f'{kind}: {problems[0].lower()}'] += 1; continue
-        annotations.append(a)
-    for label,enabled in data.get('flags',{}).items():
-        if enabled is True: annotations.append(Annotation(label,'classification'))
-    negative = bool(data.get('lannotex',{}).get('no_targets',False) or data.get('labelreview',{}).get('no_targets',False))
+        if outside: adjusted['shapes clamped to the image edge'] += 1
+        annotations.append(a); used.add(a.id)
+    flags = data.get('flags')
+    for label,enabled in (flags.items() if isinstance(flags,dict) else ()):
+        label = str(label).strip()
+        if enabled is True and label and len(label) <= 120 and not any(a.kind=='classification' and a.label==label for a in annotations):
+            annotations.append(Annotation(label,'classification'))
+    own = data.get('lannotex'); legacy = data.get('labelreview')
+    negative = bool((own.get('no_targets',False) if isinstance(own,dict) else False)
+                    or (legacy.get('no_targets',False) if isinstance(legacy,dict) else False))
     errors = validate_all(annotations,{a.label for a in annotations},negative)
     if errors: raise ValueError('; '.join(errors))
     return annotations, negative

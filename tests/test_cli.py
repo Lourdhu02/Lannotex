@@ -76,3 +76,24 @@ def test_export_reports_what_it_left_out(tmp_path, capsys):
     assert "Exported 0 images" in captured.out
     assert "1 skipped because of problems" in captured.err
     assert "1 left out because they were never annotated" in captured.err
+
+
+def test_import_reports_failures_with_an_exit_code_and_no_traceback(tmp_path, capsys):
+    root = tmp_path / "proj"
+    Project(root).close()
+    assert main(["import", str(root), str(tmp_path / "nope.json")]) == 1
+    assert capsys.readouterr().err.startswith("lannotex import: No such file or folder")
+    assert main(["import", str(tmp_path / "no-project"), str(root)]) == 1
+    assert "lannotex import:" in capsys.readouterr().err
+
+    source = tmp_path / "c.json"
+    source.write_text('{"images": [], "annotations": [], "categories": []}')
+    assert main(["import", str(root), str(source), "--format", "voc"]) == 1
+    assert "Pascal VOC import needs" in capsys.readouterr().err
+    assert main(["import", str(root), str(source)]) == 0
+    assert "Imported 0 images as coco" in capsys.readouterr().out
+
+    source.write_text('{"images": [{"id": 1, "file_name": "gone.jpg", "width": 1, "height": 1}], "annotations": []}')
+    assert main(["import", str(root), str(source)]) == 1, "nothing imported and something wrong"
+    captured = capsys.readouterr()
+    assert "Imported 0 images" in captured.out and "gone.jpg" in captured.err
