@@ -35,6 +35,12 @@ class ImageListModel(QAbstractListModel):
         self.total = self.project.query(self.search,self.status,count=True) if self.project else 0
         self.endResetModel()
 
+    def detach(self):
+        """Forget the project before it is closed, so a late repaint cannot query a closed database."""
+        self.beginResetModel()
+        self.project = None; self.total = 0; self.pages.clear(); self.waiting.clear()
+        self.endResetModel()
+
     def rowCount(self, parent=QModelIndex()): return 0 if parent.isValid() else self.total
 
     def record(self, row):
@@ -44,7 +50,30 @@ class ImageListModel(QAbstractListModel):
             self.pages[page] = self.project.query(self.search,self.status,offset=page*128)
             while len(self.pages)>8: self.pages.popitem(last=False)
         self.pages.move_to_end(page)
-        return self.pages[page][row%128]
+        # A save can move an image out of a filtered list before the count is refreshed.
+        rows = self.pages[page]
+        return rows[row%128] if row%128 < len(rows) else None
+
+    def _filter(self):
+        where, args = [], []
+        if self.search:
+            where.append("path LIKE ? ESCAPE '\\'")
+            args.append('%'+self.search.replace('\\','\\\\').replace('%','\\%').replace('_','\\_')+'%')
+        if self.status != 'all': where.append('status=?'); args.append(self.status)
+        return ''.join(' AND '+clause for clause in where), args
+
+    def position(self, path):
+        """How many listed images sort before `path`: its row if it is listed, else where it would be."""
+        if not self.project: return 0
+        clause, args = self._filter()
+        return self.project.conn.execute('SELECT COUNT(*) FROM images WHERE path<?'+clause, [path,*args]).fetchone()[0]
+
+    def row_of(self, image_id):
+        """Row of an image in the current search and filter, or -1 when it is not listed."""
+        if not self.project or image_id is None: return -1
+        clause, args = self._filter()
+        row = self.project.conn.execute('SELECT path FROM images WHERE id=?'+clause, [image_id,*args]).fetchone()
+        return self.position(row[0]) if row else -1
 
     def data(self, index, role=Qt.DisplayRole):
         if not index.isValid(): return None

@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import sys
 import uuid
-from PySide6.QtCore import QEvent, QModelIndex, QSettings, QSize, Qt, QThreadPool, QTimer, Slot
+from PySide6.QtCore import QEvent, QModelIndex, QSettings, QSignalBlocker, QSize, Qt, QThreadPool, QTimer, Slot
 from PySide6.QtGui import QAction, QColor, QKeySequence
 from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QCheckBox, QComboBox, QTabWidget,
     QDialog, QDialogButtonBox, QDockWidget, QDoubleSpinBox, QFileDialog, QSlider, QFrame, QGridLayout,
@@ -26,12 +26,18 @@ from .tiles import Pyramid, cache_dir as tile_cache_dir, prune as prune_tiles
 from .icons import icon, logo
 from .storage import ConflictError, Project, atomic_text
 from .theme import apply_theme
-from .workers import ImageLoader, Job, import_images
-from .home import Home, CreateProjectDialog, PIPELINES
+from .workers import FORMATS, ImageLoader, Job, import_images
+from .home import Home, CreateProjectDialog, PIPELINES, label_lines
 from .team import TeamClient, TeamServer, add_member, sync_replica, resolve_conflict
 
 COLORS = ['#37b8a5','#70a8f5','#d5a85a','#bf8bef','#ed8ca4','#74c9db','#9fbd68']
 DRAFT_DEBOUNCE_MS = 250
+IMAGE_FILTER = 'Images (' + ' '.join('*'+suffix for suffix in sorted(FORMATS)) + ')'
+TASK_TITLES = {'box':'DETECTION','polygon':'SEGMENTATION','classification':'CLASSIFICATION'}
+# Controls whose tooltip repeats a shortcut: (attribute, binding key, tooltip text).
+KEYED_TOOLTIPS = [('undo_button','undo','Undo'),('redo_button','redo','Redo'),('fit_button','fit','Fit image'),
+                  ('prev_button','previous','Previous image'),('next_image_button','next','Next image'),
+                  ('import_button','import','Import a folder of images')]
 _PRUNED = False
 DEFAULT_KEYS = {'save':'Ctrl+S','save_next':'Ctrl+Return','previous':'Alt+Left','next':'Alt+Right',
                 'undo':'Ctrl+Z','redo':'Ctrl+Shift+Z','delete':'Del','cancel':'Esc','finish':'Return',
@@ -65,7 +71,7 @@ class Main(QMainWindow):
         apply_theme(QApplication.instance(),self.dark)
         self.project = None; self.current = None; self.document = Document()
         self.dirty = False; self.loading = False; self.guard = False; self.token = 0
-        self.job = None; self.job_kind = ''; self.focus_mode = False; self.closing = False
+        self.job = None; self.job_kind = ''; self.focus_mode = False; self.closing = False; self.resolving = False
         self.pool = QThreadPool(self); self.pool.setMaxThreadCount(1)
         self.loader = ImageLoader(self)
         self.thumbnails = Thumbnails(self); self.thumbnails.prune_later()
@@ -77,7 +83,7 @@ class Main(QMainWindow):
             # Housekeeping, once per process and behind any real work on this pool.
             _PRUNED = True
             self.tile_pool.start(Job(lambda cancel,progress: prune_tiles(self.tile_cache_root)), -1)
-        self.timer = QTimer(self); self.timer.setSingleShot(True); self.timer.timeout.connect(self.save)
+        self.timer = QTimer(self); self.timer.setSingleShot(True); self.timer.timeout.connect(self.autosave)
         self.filter_timer = QTimer(self); self.filter_timer.setSingleShot(True); self.filter_timer.timeout.connect(self.filter_images)
         self.draft_timer = QTimer(self); self.draft_timer.setSingleShot(True); self.draft_timer.timeout.connect(self.flush_draft)
         self.actions = {}; self._build_ui(); self._build_menus()
@@ -85,7 +91,7 @@ class Main(QMainWindow):
         self.home=Home(); self.pages=QStackedWidget(); self.pages.addWidget(self.home); self.pages.addWidget(self.workspace)
         self.setCentralWidget(self.pages)
         self.home.create_requested.connect(self.new_project); self.home.open_requested.connect(self.open_project)
-        self.home.continue_requested.connect(self.load_project); self.home.theme_requested.connect(self.toggle_theme)
+        self.home.continue_requested.connect(self.open_recent); self.home.theme_requested.connect(self.toggle_theme)
         self.home.preferences_requested.connect(self.preferences); self.home.join_requested.connect(self.join_team)
         self.home.refresh(self.settings.value('recent_projects',[],type=list))
         self.host=None; self.team_client=None; self.team_token=''; self.sync_job=None; self.pending_team=None; self.current_revision=None
@@ -152,7 +158,7 @@ class Main(QMainWindow):
         self.save_badge=label('No project','save'); top.addWidget(self.save_badge); middle.addLayout(top)
         tools=QHBoxLayout(); self.tool_buttons={}
         for text,mode,key in [('Select','select','V'),('Box','box','B'),('Polygon','polygon','P')]:
-            tool=QToolButton(); tool.setText(f'{text}  {key}'); tool.setCheckable(True); tool.setToolTip(f'{text} tool ({key})')
+            tool=QToolButton(); tool.setText(f'{text}  {key}'); tool.setCheckable(True); tool.setToolTip(f'{text} tool ({key})'); tool.setProperty('caption',text)
             tool.clicked.connect(lambda checked=False,m=mode:self.set_tool(m)); tools.addWidget(tool); self.tool_buttons[mode]=tool
         self.tool_buttons['select'].setChecked(True)
         tools.addStretch(); self.undo_button=button('',self.undo); self.undo_button.setToolTip('Undo (Ctrl+Z)'); self.undo_button.setAccessibleName('Undo'); tools.addWidget(self.undo_button)
@@ -176,7 +182,7 @@ class Main(QMainWindow):
         self.position=label('— / —'); footer.addWidget(self.position)
         self.next_image_button=button('',lambda:self.navigate(1)); self.next_image_button.setToolTip('Next image (Alt+Right)')
         self.next_image_button.setAccessibleName('Next image'); footer.addWidget(self.next_image_button)
-        footer.addStretch(); self.save_button=button('Save',self.save); footer.addWidget(self.save_button)
+        footer.addStretch(); self.save_button=button('Save',self.save_now); footer.addWidget(self.save_button)
         self.next_button=button('Save && next→',self.save_next,True); footer.addWidget(self.next_button); middle.addLayout(footer)
         self.dock_host.setCentralWidget(center)
         self.right=QScrollArea(); self.right.setWidgetResizable(True); self.right.setMinimumWidth(260)
@@ -202,8 +208,9 @@ class Main(QMainWindow):
         self.classes.itemChanged.connect(self.class_changed)
         self.classes.currentItemChanged.connect(self.class_focused)
         self.class_section.add(self.classes)
+        # Outside the class section: detection and segmentation projects need it too.
         self.negative=QCheckBox('No target objects in this image'); self.negative.toggled.connect(self.negative_changed)
-        self.class_section.add(self.negative)
+        form.addWidget(self.negative)
 
         self.object_section=Section('Objects'); form.addWidget(self.object_section)
         self.annotation_list=QListWidget(); self.annotation_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -271,7 +278,7 @@ class Main(QMainWindow):
         add(file,'Import image folder…',self.import_folder,'import'); add(file,'Import image files…',self.import_files)
         add(file,'Import annotations…',self.import_annotation_dialog)
         add(file,'Import LabelMe folder…',lambda:self.import_annotation_dialog(folder=True)); file.addSeparator()
-        add(file,'Save',self.save,'save'); add(file,'Save && next',self.save_next,'save_next')
+        add(file,'Save',self.save_now,'save'); add(file,'Save && next',self.save_next,'save_next')
         add(file,'Export…',self.export_dialog); add(file,'Backup project…',self.backup_dialog)
         add(file,'Restore backup…',self.restore_dialog); add(file,'Relink current image…',self.relink_dialog)
         add(file,'Project tasks…',self.task_settings)
@@ -297,11 +304,20 @@ class Main(QMainWindow):
         add(view,'Previous image',lambda:self.navigate(-1),'previous'); add(view,'Next image',lambda:self.navigate(1),'next')
         for mode in ('select','box','polygon'): add(view,mode.title()+' tool',lambda checked=False,m=mode:self.set_tool(m),mode)
         helpmenu=self.menuBar().addMenu('Help'); add(helpmenu,'Keyboard && preferences',self.preferences)
-        add(helpmenu,'About Lannotex',lambda:QMessageBox.information(self,'Lannotex Desktop',f'Lannotex Desktop {__version__}\nLocal image annotation. No login, telemetry or uploads.\n\nDisplay previews are capped at 2560 px. Geometry uses original dimensions.'))
+        add(helpmenu,'About Lannotex',self.about)
         self.update_action_labels()
+
+    def about(self):
+        QMessageBox.information(self,'Lannotex Desktop',f'Lannotex Desktop {__version__}\nLocal image annotation. No login, telemetry or uploads.\n\nDisplay previews are capped at 2560 px. Geometry uses original dimensions.')
 
     def update_action_labels(self):
         for key,(action,text,_) in self.actions.items(): action.setText(text+'\t'+self.bindings.get(key,''))
+        # Buttons repeat their shortcut, so a remapped key has to reach them as well.
+        for mode,tool in self.tool_buttons.items():
+            caption=tool.property('caption'); key=self.bindings.get(mode,'')
+            tool.setText(f'{caption}  {key}' if key else caption); tool.setToolTip(f'{caption} tool ({key})' if key else f'{caption} tool')
+        for name,key,text in KEYED_TOOLTIPS:
+            binding=self.bindings.get(key,''); getattr(self,name).setToolTip(f'{text} ({binding})' if binding else text)
 
     def eventFilter(self, obj, event):
         if event.type()!=QEvent.KeyPress or QApplication.activeWindow()!=self: return super().eventFilter(obj,event)
@@ -316,7 +332,11 @@ class Main(QMainWindow):
         if not typing and Qt.Key_1<=event.key()<=Qt.Key_9 and event.modifiers() in (Qt.NoModifier,Qt.KeypadModifier):
             if self.pick_label(event.key()-Qt.Key_1): return True
         if not typing and event.key() in (Qt.Key_Left,Qt.Key_Right,Qt.Key_Up,Qt.Key_Down) and event.modifiers() in (Qt.NoModifier,Qt.ShiftModifier):
-            self.nudge(event.key(), .01 if event.modifiers()==Qt.ShiftModifier else .001); return True
+            # Only take the arrows when there is a shape to nudge, and never from a slider or a
+            # list that needs them, or the keyboard cannot drive the rest of the window.
+            focus=QApplication.focusWidget()
+            if self.canvas.selection and not isinstance(focus,QSlider) and focus not in (self.images,self.classes):
+                self.nudge(event.key(), .01 if event.modifiers()==Qt.ShiftModifier else .001); return True
         return super().eventFilter(obj,event)
 
     def notice(self, message): self.status.setText(message)
@@ -343,13 +363,21 @@ class Main(QMainWindow):
         objects=bool(set(tasks)&{'box','polygon'})
         for mode,b in self.tool_buttons.items():
             b.setEnabled(ready and (mode=='select' or mode in tasks)); b.setVisible(objects if mode=='select' else mode in tasks)
+        self.pipeline_title.setText(' / '.join(TASK_TITLES[t] for t in tasks if t in TASK_TITLES) if opened else 'ANNOTATION WORKSPACE')
         self.class_section.setVisible('classification' in tasks)
         self.object_section.setVisible(objects)
-        self.label_section.setVisible(objects)
         classification_only=tasks==['classification']
-        self.label_section.set_title('Labels')
+        # A classification project has no drawing label, but still needs to add, rename and remove classes.
+        self.label_section.setVisible(objects or classification_only)
+        self.label_section.set_title('Edit classes' if classification_only else 'Labels')
         self.class_section.set_title('Classes' if classification_only else 'Image classes')
-        self.add_label_button.setToolTip('Add a class' if classification_only else 'Add a label')
+        noun='class' if classification_only else 'label'
+        self.add_label_button.setToolTip(f'Add a {noun}')
+        self.label_menu_button.setToolTip('Rename or remove the highlighted class' if classification_only else 'Rename or remove this label')
+        self.rename_button.setText(f'Rename {noun}…'); self.remove_label_button.setText(f'Remove {noun}')
+        # No drawing label to choose here; Rename and Remove follow the class highlighted in the list.
+        self.label_combo.setVisible(not classification_only)
+        self.negative.setVisible(opened)
         self.negative.setText('None of these classes apply' if classification_only else 'No target objects in this image')
         if classification_only: self.geometry_widget.hide()
         self.classes.setEnabled(ready and 'classification' in tasks)
@@ -366,7 +394,7 @@ class Main(QMainWindow):
             project=Project(dialog.folder)
             project.set_setting('tasks',PIPELINES[dialog.pipeline][2]); project.set_setting('pipeline',dialog.pipeline)
             project.set_setting('mode',dialog.mode.currentData()); project.set_setting('name',dialog.name.text().strip())
-            for i,name in enumerate(s.strip() for s in dialog.classes.toPlainText().splitlines() if s.strip()): project.add_label(name,COLORS[i%len(COLORS)])
+            for i,name in enumerate(label_lines(dialog.classes.toPlainText())): project.add_label(name,COLORS[i%len(COLORS)])
             project.close()
         except Exception as error: self.fail('Could not create project',error); return
         if self.load_project(dialog.folder) and dialog.mode.currentData()=='team': self.team_dialog()
@@ -374,6 +402,9 @@ class Main(QMainWindow):
     def open_project(self):
         folder=QFileDialog.getExistingDirectory(self,'Open project folder',self.settings.value('last_project',''))
         if folder: self.load_project(folder)
+
+    def open_recent(self, folder):
+        self.load_project(folder)
 
     def load_project(self, folder, create=False, client=None):
         if self.sync_job: self.notice('Wait for the current team sync before switching.'); return False
@@ -388,16 +419,20 @@ class Main(QMainWindow):
         if self.project: self.project.close()
         self.project=next_project; self.current=None; self.document=Document(); self.dirty=False; self.loading=False
         self.canvas.set_image(None); self.canvas.set_annotations([])
+        # Nothing from the previous project may linger: not its tool, its image name or its position.
+        self.canvas.cancel(); self.canvas.set_mode('select')
+        for mode,tool in self.tool_buttons.items(): tool.setChecked(mode=='select')
+        self.image_title.setText('Annotation studio'); self.image_title.setToolTip(''); self.position.setText('— / —')
         self.project_title.setText(self.project.root.name); self.project_title.setToolTip(str(self.project.root))
         self.settings.setValue('last_project',str(self.project.root))
         recent=self.settings.value('recent_projects',[],type=list)
         recent=[str(self.project.root)]+[p for p in recent if p!=str(self.project.root)]
         self.settings.setValue('recent_projects',recent[:12]); self.home.refresh(recent[:12])
-        self.pipeline_title.setText(' / '.join({'box':'DETECTION','polygon':'SEGMENTATION','classification':'CLASSIFICATION'}[t] for t in self.project.setting('tasks',['box','polygon','classification'])))
         self.pages.setCurrentWidget(self.workspace)
         self.search.blockSignals(True); self.search.clear(); self.search.blockSignals(False)
         self.filter.blockSignals(True); self.filter.setCurrentIndex(0); self.filter.blockSignals(False)
-        self.refresh_labels(); self.refresh_images(); self.set_save_state('Saved'); self.refresh_controls()
+        # Set the badge first: opening the first image may replace it with "Recovered draft".
+        self.set_save_state('Saved'); self.refresh_labels(); self.refresh_images(); self.refresh_controls()
         self.notice('Project open. Add labels, import images, and start annotating.')
         if self.team_client: self.sync_timer.start()
         return True
@@ -410,25 +445,35 @@ class Main(QMainWindow):
         self.model.refresh(self.project,self.search.text(),self.filter.currentData())
         total=self.project.query(count=True) if self.project else 0
         self.dataset_count.setText(f'{total:,} images · {self.model.total:,} shown')
-        if self.model.total and self.current is None: self.images.setCurrentIndex(self.model.index(0))
-        elif not self.model.total and self.current is None:
+        if self.current is not None: self.show_row(self.model.row_of(self.current['id']))
+        elif self.model.total: self.images.setCurrentIndex(self.model.index(0))
+        else:
             self.canvas.empty_title='Ready for your images'
             self.canvas.empty_detail='Import a folder or select image files using the dataset panel.'
             self.canvas.update()
 
+    def show_row(self,row):
+        """Point the list at the open image without reopening it. A reset model forgets its selection."""
+        with QSignalBlocker(self.images.selectionModel()):
+            self.images.setCurrentIndex(self.model.index(row) if row>=0 else QModelIndex())
+        self.position.setText(f'{row+1:,} / {self.model.total:,}' if row>=0 else f'— / {self.model.total:,}')
+
     def filter_images(self):
-        if not self.project: return
-        if not self.save(): return
-        self.refresh_images()
+        # Filtering only changes what is listed; the open image stays open, so nothing has to be saved first.
+        if self.project: self.refresh_images()
 
     @Slot(QModelIndex,QModelIndex)
     def select_index(self,index,previous=QModelIndex()):
         if not index.isValid() or not self.project: return
         record=self.model.record(index.row())
+        if record is None: return
         if self.current and record['id']==self.current['id'] and (self.canvas.image is not None or self.loading): return
         if not self.save():
-            self.images.selectionModel().blockSignals(True); self.images.setCurrentIndex(previous); self.images.selectionModel().blockSignals(False); return
+            self.show_row(self.model.row_of(self.current['id']) if self.current else -1); return
         self.canvas.cancel(); self.timer.stop(); self.cancel_tiles(); self.token+=1; self.current=dict(record)
+        # Saving under a status filter re-queries the list, so the row may have moved.
+        row=self.model.row_of(record['id'])
+        if self.images.currentIndex().row()!=row: self.show_row(row)
         annotations,negative,recovered,revision=self.project.load_document(record['id'])
         self.document=Document(annotations,negative); self.dirty=recovered; self.loading=True
         if recovered: self.document.restore_history(self.project.load_history(record['id']))
@@ -436,7 +481,7 @@ class Main(QMainWindow):
         self.canvas.empty_title='Loading image…'; self.canvas.empty_detail=Path(record['path']).name
         self.canvas.set_image(None); self.canvas.set_annotations(annotations)
         self.image_title.setText(Path(record['path']).name); self.image_title.setToolTip(str(self.project.resolve(record['path'])))
-        self.position.setText(f'{index.row()+1:,} / {self.model.total:,}')
+        self.position.setText(f'{row+1:,} / {self.model.total:,}' if row>=0 else f'— / {self.model.total:,}')
         self.set_save_state('Recovered draft' if recovered else 'Saved'); self.sync_inspector(); self.refresh_controls()
         path=self.project.resolve(record['path'])
         if self.team_client and not path.is_file():
@@ -461,7 +506,7 @@ class Main(QMainWindow):
 
     @Slot(object,object)
     def image_ready(self,token,image):
-        if token!=self.token: return
+        if token!=self.token or not self.project or not self.current: return
         source=(self.current['width'],self.current['height']) if self.current['width'] and self.current['height'] else None
         self.loading=False; self.canvas.set_image(image,source); self.refresh_controls()
         self.notice(f"{self.current['width']} × {self.current['height']} px · full-resolution coordinates · local project")
@@ -469,6 +514,7 @@ class Main(QMainWindow):
         self.prefetch_neighbors()
 
     def prefetch_neighbors(self):
+        if not self.project or not self.current: return
         row=self.images.currentIndex().row(); paths=[]
         for r in (row+1,row-1,row+2):
             record=self.model.record(r)
@@ -537,11 +583,24 @@ class Main(QMainWindow):
     def navigate(self,step):
         if not self.project: return
         index=self.images.currentIndex().row()
+        if index<0 and self.current:
+            # The open image is not listed (a filter or search hides it): step from where it would be.
+            before=self.model.position(self.current['path'])
+            index=before-1 if step>0 else before
         next_row=max(0,min(self.model.total-1,index+step))
         if self.model.total: self.images.setCurrentIndex(self.model.index(next_row))
 
     def save_next(self):
         if self.save(): self.navigate(1)
+
+    def save_now(self):
+        """Slot for the Save button, menu and shortcut. A slot must not return a value."""
+        self.save()
+
+    def autosave(self):
+        """Autosave timer. While a shape is being drawn, wait quietly instead of giving up."""
+        if self.canvas.points or (self.canvas.drag and self.canvas.drag['kind']!='pan'): self.timer.start(700)
+        else: self.save()
 
     def save(self):
         if self.canvas.points or (self.canvas.drag and self.canvas.drag['kind']!='pan'):
@@ -553,10 +612,20 @@ class Main(QMainWindow):
                                           expected_revision=self.current_revision)
             self.current_revision=self.project.conn.execute('SELECT revision FROM revisions WHERE image_id=?',(self.current['id'],)).fetchone()[0]
         except Exception as error:
-            if isinstance(error,ConflictError) and self.project.setting('team_remote'):
-                with self.project.conn: self.project.conn.execute('UPDATE team_links SET conflict=1 WHERE image_id=?',(self.current['id'],))
-            self.set_save_state('Save failed · retry'); self.notice(f'Save failed: {error}. Your edits are still open.'); return False
-        self.dirty=False; self.set_save_state('Saved locally · queued' if self.project.setting('team_remote') else 'Saved'); self.model.invalidate(); return True
+            # The pending draft write was cancelled above; without it a crash now would lose the edit.
+            self.flush_draft()
+            self.set_save_state('Save failed · retry'); self.notice(f'Save failed: {error}. Your edits are still open.')
+            if isinstance(error,ConflictError):
+                if self.project.setting('team_remote'):
+                    with self.project.conn: self.project.conn.execute('UPDATE team_links SET conflict=1 WHERE image_id=?',(self.current['id'],))
+                # Without a way to choose a version here, the image could never be saved or left.
+                elif not self.resolving: return self.resolve_owner_conflict()
+            return False
+        self.dirty=False; self.set_save_state('Saved locally · queued' if self.project.setting('team_remote') else 'Saved')
+        # Under a status filter the saved image may leave the list, which shifts every row after it.
+        if self.model.status!='all': self.refresh_images()
+        else: self.model.invalidate()
+        return True
 
     def commit(self,annotations,negative=False):
         if not self.current or self.loading or self.canvas.image is None: return
@@ -622,12 +691,23 @@ class Main(QMainWindow):
         if ok and name.strip():
             try: self.project.add_label(name,COLORS[len(self.canvas.colors)%len(COLORS)])
             except Exception as e: self.fail('Cannot add label',e); return
-            self.refresh_labels(); self.label_combo.setCurrentText(name.strip())
+            # Choosing the new label must not relabel the shape that happens to be selected.
+            self.refresh_labels(); self.guard=True; self.label_combo.setCurrentText(name.strip()); self.guard=False
+            self.canvas.label=self.label_combo.currentText()
+
+    def target_label(self):
+        """The label Rename and Remove act on: the drawing label, or the highlighted class when there is none."""
+        if self.project.setting('tasks',['box','polygon','classification'])!=['classification']: return self.label_combo.currentText()
+        item=self.classes.currentItem()
+        if item is None: self.notice('Highlight a class in the list first.'); return ''
+        return item.text()
 
     def rename_label(self):
-        if not self.project or self.job or self.project.setting('team_remote') or not self.label_combo.currentText(): return
+        if not self.project or self.job or self.project.setting('team_remote'): return
+        old=self.target_label()
+        if not old: return
         if self.host: self.fail('Stop hosting first','Taxonomy changes require stopping team hosting so no review changes during the rename.'); return
-        old=self.label_combo.currentText(); new,ok=QInputDialog.getText(self,'Rename label','New name · updates every annotation',text=old)
+        new,ok=QInputDialog.getText(self,'Rename label','New name · updates every annotation',text=old)
         if not ok or new.strip()==old: return
         if not self.save(): return
         try: self.project.rename_label(old,new)
@@ -639,9 +719,15 @@ class Main(QMainWindow):
     def remove_label(self):
         if not self.project or self.job or self.project.setting('team_remote') or not self.save(): return
         if self.host: self.fail('Stop hosting first','Stop team hosting before removing a label.'); return
-        try: self.project.remove_label(self.label_combo.currentText())
+        name=self.target_label()
+        if not name: return
+        try: self.project.remove_label(name)
         except Exception as e: self.fail('Cannot remove label',e); return
-        self.refresh_labels()
+        # Undo must not bring back a shape whose label no longer exists: it could never be saved.
+        def mentions(edit): return any(a.label==name for a in [*edit.added,*edit.removed,*(a for pair in edit.updated for a in pair)])
+        if any(mentions(edit) for edit in self.document.undo_stack+self.document.redo_stack):
+            self.document.undo_stack.clear(); self.document.redo_stack.clear()
+        self.refresh_labels(); self.refresh_controls()
 
     def label_changed(self,name):
         self.canvas.label=name
@@ -757,7 +843,7 @@ class Main(QMainWindow):
 
     def import_files(self):
         if not self.project or self.job: return
-        paths,_=QFileDialog.getOpenFileNames(self,'Import images','','Images (*.jpg *.jpeg *.png *.webp)')
+        paths,_=QFileDialog.getOpenFileNames(self,'Import images','',IMAGE_FILTER)
         if paths: self.start_import(paths)
 
     def start_import(self,paths):
@@ -767,8 +853,8 @@ class Main(QMainWindow):
 
     def import_annotation_dialog(self,folder=False):
         if not self.project or self.job or self.project.setting('team_remote'): return
-        if folder: path=QFileDialog.getExistingDirectory(self,'Import a LabelMe folder (subfolders included)')
-        else: path,_=QFileDialog.getOpenFileName(self,'Import Labelme JSON or native annotations.jsonl','','Annotations (*.json *.jsonl)')
+        if folder: path=QFileDialog.getExistingDirectory(self,'Import a LabelMe, COCO, YOLO or Pascal VOC folder (subfolders included)')
+        else: path,_=QFileDialog.getOpenFileName(self,'Import LabelMe or COCO JSON, Pascal VOC XML, YOLO data.yaml or native annotations.jsonl','','Annotations (*.json *.jsonl *.xml *.yaml *.yml *.JSON *.JSONL *.XML *.YAML *.YML);;All files (*)')
         if path and self.save():
             root=self.project.root; self.start_job('annotations',lambda cancel,progress:import_annotations(root,path,cancel,progress))
 
@@ -788,19 +874,22 @@ class Main(QMainWindow):
     @Slot(object)
     def job_result(self,result):
         if self.job_kind in ('import','annotations'):
-            self.refresh_images(); self.refresh_labels()
+            self.refresh_images(); self.refresh_labels(); self.adopt_external_change()
             text=f"Imported {result['added']:,} images"+(' · cancelled' if result.get('cancelled') else '')
             shapes=result.get('skipped_shapes') or {}
             details=([('Shapes skipped:\n'+'\n'.join(f'  {n:,} × {reason}' for reason,n in sorted(shapes.items())))] if shapes else [])+(['\n'.join(result['errors'])] if result.get('errors') else [])
             if details: self.show_report('Import summary',text+'\n\n'+'\n\n'.join(details))
             self.notice(text)
         elif self.job_kind=='export':
-            parts=[f"Included: {result['included']}",f"Unlabeled included: {result['unlabeled']}",
-                   f"Skipped images: {result['skipped']}",
-                   f"Annotations unsupported by this format: {result['unsupported_annotations']}"]
+            parts=[f"Included: {result['included']}",f"Skipped images: {result['skipped']}"]
+            for key,text in (('unlabeled_included','Unlabeled images included'),
+                             ('unlabeled','Unlabeled images left out'),
+                             ('excluded','Images left out, nothing this format can hold'),
+                             ('unsupported_annotations','Annotations unsupported by this format')):
+                if result.get(key): parts.append(f'{text}: {result[key]}')
             if result.get('split'): parts.append('Split: '+', '.join(f'{k} {v}' for k,v in result['split'].items()))
             parts.append(f"Cancelled: {result.get('cancelled',False)}")
-            self.show_report('Export summary','\n'.join(parts)+f"\n\n{result['path']}\n\n"+'\n'.join(result['errors']))
+            self.show_report('Export summary','\n'.join(parts)+f"\n\n{result['path']}\n\n"+'\n'.join(result['errors']+result.get('warnings',[])))
         elif self.job_kind=='analysis': self.analysis_result(result)
         elif self.job_kind=='backup': self.notice(f'Backup saved: {result}')
         elif self.job_kind=='join': self.pending_team=result
@@ -889,7 +978,7 @@ class Main(QMainWindow):
 
     def relink_dialog(self):
         if not self.current or not self.save(): return
-        path,_=QFileDialog.getOpenFileName(self,'Locate this image','','Images (*.jpg *.jpeg *.png *.webp)')
+        path,_=QFileDialog.getOpenFileName(self,'Locate this image','',IMAGE_FILTER)
         if not path: return
         try:
             from PIL import Image
@@ -899,6 +988,7 @@ class Main(QMainWindow):
             self.project.relink(self.current['id'],path,w,h)
             self.current=dict(self.project.image(self.current['id'])); self.token+=1; self.loading=True
             self.loader.request(self.token,path); self.model.invalidate()
+            self.image_title.setText(Path(self.current['path']).name); self.image_title.setToolTip(str(self.project.resolve(self.current['path'])))
         except Exception as e: self.fail('Relink failed',e)
 
     def task_settings(self):
@@ -1037,6 +1127,15 @@ class Main(QMainWindow):
         self.sync_job=None
         if self.sync_button.text()=='Syncing…': self.sync_button.setText('Sync')
 
+    def adopt_external_change(self):
+        """An import (or anything else in this project) saved the open image behind the window."""
+        if not self.project or not self.current: return
+        latest=self.project.conn.execute('SELECT revision FROM revisions WHERE image_id=?',(self.current['id'],)).fetchone()
+        if latest is None or latest[0]==self.current_revision: return
+        if self.dirty: self.resolve_owner_conflict()
+        else:
+            self.reload_current(); self.set_save_state('Saved'); self.refresh_controls()
+
     def reload_current(self):
         if not self.current: return
         anns,negative,recovered,revision=self.project.load_document(self.current['id'])
@@ -1055,7 +1154,9 @@ class Main(QMainWindow):
             latest=self.project.conn.execute('SELECT revision FROM revisions WHERE image_id=?',(self.current['id'],)).fetchone()[0]
             if latest!=self.current_revision:
                 layout.addWidget(label('The current image changed on the team while you were editing.'))
-                layout.addWidget(button('Resolve my current image…',lambda:(dialog.accept(),self.resolve_owner_conflict())))
+                def resolve_current():
+                    dialog.accept(); self.resolve_owner_conflict()
+                layout.addWidget(button('Resolve my current image…',resolve_current))
         info=label('This computer owns the project. Teammates connect with individual reviewer tokens. Stop hosting to disconnect access.'); info.setWordWrap(True); layout.addWidget(info)
         host=QLineEdit('0.0.0.0'); host.setPlaceholderText('Listen address'); port=QLineEdit('8765')
         row=QHBoxLayout(); row.addWidget(label('Listen')); row.addWidget(host); row.addWidget(label('Port')); row.addWidget(port); layout.addLayout(row)
@@ -1096,19 +1197,32 @@ class Main(QMainWindow):
         note=label('Built-in desktop hosting uses HTTP on a trusted LAN/VPN. For TLS, use the CLI host command with a certificate.'); note.setWordWrap(True); layout.addWidget(note)
         layout.addWidget(button('Done',dialog.accept)); dialog.exec()
 
-    def resolve_owner_conflict(self):
-        if not self.current: return
+    def ask_version(self):
+        """'mine', 'saved' or None. Kept apart from the resolution so tests can answer it."""
+        team=bool(self.host) or self.project.setting('mode')=='team'
         box=QMessageBox(self); box.setWindowTitle('Resolve changed image')
-        box.setText('The team saved a newer version. Choose which version to keep. Previous saved versions remain in project history.')
-        mine=box.addButton('Publish my version',QMessageBox.AcceptRole)
-        theirs=box.addButton('Use team version',QMessageBox.DestructiveRole)
+        box.setText('The team saved a newer version. Choose which version to keep. Previous saved versions remain in project history.' if team else
+                    'This image was saved again in the project after you started editing it, for example by an import. Choose which version to keep. Previous saved versions remain in project history.')
+        mine=box.addButton('Publish my version' if team else 'Keep my version',QMessageBox.AcceptRole)
+        theirs=box.addButton('Use team version' if team else 'Use the saved version',QMessageBox.DestructiveRole)
         box.addButton(QMessageBox.Cancel); box.exec()
-        if box.clickedButton()==mine:
-            self.current_revision=self.project.conn.execute('SELECT revision FROM revisions WHERE image_id=?',(self.current['id'],)).fetchone()[0]
-            self.save()
-        elif box.clickedButton()==theirs:
-            with self.project.conn: self.project.conn.execute('DELETE FROM drafts WHERE image_id=?',(self.current['id'],))
-            self.reload_current(); self.set_save_state('Saved')
+        return 'mine' if box.clickedButton()==mine else 'saved' if box.clickedButton()==theirs else None
+
+    def resolve_owner_conflict(self):
+        """Let the user pick a version of the open image. True when the image is saved afterwards."""
+        if not self.current or self.resolving: return False
+        self.resolving=True
+        try:
+            choice=self.ask_version()
+            if choice=='mine':
+                self.current_revision=self.project.conn.execute('SELECT revision FROM revisions WHERE image_id=?',(self.current['id'],)).fetchone()[0]
+                return self.save()
+            if choice=='saved':
+                self.timer.stop(); self.draft_timer.stop(); self.canvas.cancel()
+                with self.project.conn: self.project.conn.execute('DELETE FROM drafts WHERE image_id=?',(self.current['id'],))
+                self.reload_current(); self.set_save_state('Saved'); self.refresh_controls(); return True
+            return False
+        finally: self.resolving=False
 
     def team_client_dialog(self):
         dialog=QDialog(self); dialog.setWindowTitle('Team sync & conflicts'); dialog.resize(630,480); layout=QVBoxLayout(dialog)
@@ -1118,7 +1232,9 @@ class Main(QMainWindow):
         for row in self.project.conn.execute('SELECT images.id,images.path FROM team_links JOIN images ON images.id=team_links.image_id WHERE conflict=1'):
             item=QListWidgetItem(Path(row['path']).name); item.setData(Qt.UserRole,row['id']); conflicts.addItem(item)
         if not conflicts.count(): layout.addWidget(label('No conflicts. Each saved image is synchronized in the background.'))
-        layout.addWidget(button('Reconnect with reviewer token…',lambda:(dialog.accept(),self.join_team())))
+        def reconnect():
+            dialog.accept(); self.join_team()
+        layout.addWidget(button('Reconnect with reviewer token…',reconnect))
         def resolve(keep):
             if self.sync_job or self.job: self.notice('Wait for the current sync to finish.'); return
             if not self.team_client or not conflicts.currentItem(): return
@@ -1163,6 +1279,8 @@ class Main(QMainWindow):
         self.timer.stop(); self.draft_timer.stop(); self.sync_timer.stop()
         for job in (self.job,self.sync_job):
             if job: job.cancel.set()
+        # A decode that finishes after this point belongs to nothing; its result must be ignored.
+        self.token+=1
         self.cancel_tiles(); self.loader.stop()
         for pool,limit in ((self.thumbnails.pool,3000),(self.tile_pool,5000),(self.pool,8000)):
             pool.clear()
@@ -1179,6 +1297,7 @@ class Main(QMainWindow):
             self.fail('Cannot close safely','Saving failed. Your edits remain in this window. Resolve disk space or permissions and try Save again.'); event.ignore(); return
         self.settings.setValue('geometry',self.saveGeometry()); self.settings.setValue('layout',self.pre_focus if self.focus_mode else self.dock_host.saveState())
         if self.host: self.host.stop(); self.host=None
+        self.model.detach()
         if self.project: self.project.close(); self.project=None
         QApplication.instance().removeEventFilter(self); event.accept()
 

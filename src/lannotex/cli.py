@@ -24,6 +24,12 @@ def _cancel():
     return threading.Event()
 
 
+def _fail(error):
+    """One readable line instead of a traceback; the exit code tells scripts it failed."""
+    print(f'lannotex: error: {error}', file=sys.stderr)
+    return 1
+
+
 def build_parser():
     parser = argparse.ArgumentParser(
         prog='lannotex',
@@ -41,10 +47,13 @@ def build_parser():
     exp.add_argument('--format', choices=EXPORT_FORMATS, default='Labelme JSON', help='export format (default: %(default)s)')
     exp.add_argument('--split', action='store_true', help='split a YOLO export into train/val/test (80/10/10)')
     exp.add_argument('--seed', type=int, default=0, help='seed for --split, so the same split can be reproduced')
+    exp.add_argument('--link', action='store_true',
+                     help='hard-link images into the export instead of copying them; saves space, but a tool that '
+                          'rewrites an exported image then rewrites your original')
 
     imp = sub.add_parser('import', help='import annotations from another tool into a project')
     imp.add_argument('project', help='project folder that contains project.sqlite3')
-    imp.add_argument('source', help='a file or dataset folder: LabelMe, COCO, YOLO, Pascal VOC or native JSONL')
+    imp.add_argument('source', help='a file or dataset folder: LabelMe, COCO, YOLO (folder or data.yaml), Pascal VOC or native JSONL')
     imp.add_argument('--format', choices=['auto', 'labelme', 'coco', 'yolo', 'voc', 'native'], default='auto',
                      help='override the detected format (default: %(default)s)')
 
@@ -68,33 +77,58 @@ def build_parser():
 
 
 def main(argv=None):
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
     if args.command in (None, 'gui'):
         from .app import main as gui_main
         return gui_main()
     if args.command == 'export':
         from .exporters import export_project
-        result = export_project(args.project, args.destination, args.format, _cancel(), _progress,
-                                split=args.split, seed=args.seed)
+        if args.split and not args.format.startswith('YOLO'):
+            parser.error('--split only applies to the YOLO formats')
+        try:
+            result = export_project(args.project, args.destination, args.format, _cancel(), _progress,
+                                    split=args.split, seed=args.seed, link=args.link)
+        except (OSError, ValueError) as error:
+            return _fail(error)
         print(f"Exported {result['included']} images to {result['path']}")
         if result.get('split'):
             print('Split: ' + ', '.join(f'{name} {count}' for name, count in result['split'].items()))
+        for key, text in (('skipped', 'skipped because of problems'),
+                          ('unlabeled', 'left out because they were never annotated'),
+                          ('excluded', 'left out because this format cannot hold their annotations'),
+                          ('unsupported_annotations', 'annotations this format cannot hold')):
+            if result.get(key):
+                print(f'  {result[key]} {text}', file=sys.stderr)
+        for line in result.get('warnings', []):
+            print(f'  warning: {line}', file=sys.stderr)
         if result['errors']:
             print('Errors:', file=sys.stderr)
             print('\n'.join(result['errors']), file=sys.stderr)
         return 0
     if args.command == 'import':
         from .importers import import_annotations
-        result = import_annotations(args.project, args.source, _cancel(), _progress, fmt=args.format)
+        try:
+            result = import_annotations(args.project, args.source, _cancel(), _progress, fmt=args.format)
+        except (OSError, ValueError) as error:
+            # A missing project or source, or a source the format cannot describe: say so, no traceback.
+            print(f'lannotex import: {error}', file=sys.stderr)
+            return 1
         print(f"Imported {result['added']} images as {result['format']}")
         for reason, count in sorted(result.get('skipped_shapes', {}).items()):
             print(f'  skipped {count}: {reason}', file=sys.stderr)
+        for reason, count in sorted(result.get('adjusted_shapes', {}).items()):
+            print(f'  adjusted {count}: {reason}', file=sys.stderr)
         if result['errors']:
             print('\n'.join(result['errors']), file=sys.stderr)
-        return 0
+        # Nothing arrived and something went wrong: a script must not read that as success.
+        return 1 if result['errors'] and not result['added'] else 0
     if args.command == 'analyze':
         from .exporters import analyze
-        result = analyze(args.project, _cancel(), _progress)
+        try:
+            result = analyze(args.project, _cancel(), _progress)
+        except (OSError, ValueError) as error:
+            return _fail(error)
         print(json.dumps(result, indent=2))
         return 0
     if args.command == 'new':

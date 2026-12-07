@@ -31,7 +31,7 @@ current image instead.
 | Fit to window | ++f++ |
 | Minimap on/off | ++m++ |
 | Pixel grid on/off (from 1200%) | ++g++ |
-| Nudge selection | Arrow keys (hold ++shift++ for a 10× step) |
+| Nudge selection | Arrow keys (hold ++shift++ for a 10× step). With nothing selected, or with focus in a list or slider, the arrows work as usual |
 | Focus mode (hide panels) | ++ctrl+shift+f++ |
 
 ## Image adjustments
@@ -78,7 +78,7 @@ dataset:
 - Polygons need 3–1,000 vertices, a non-zero area, no duplicate vertices, and no
   crossing edges.
 - Each class can be applied to an image only once.
-- An image marked **No target objects** cannot also contain annotations.
+- An image marked **No target objects** cannot also contain annotations. The checkbox is available in every pipeline.
 
 ## Coordinates
 

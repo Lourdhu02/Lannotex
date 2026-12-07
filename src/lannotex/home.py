@@ -14,6 +14,11 @@ PIPELINES = {
 }
 
 
+def label_lines(value):
+    """Labels typed one per line: whitespace collapsed, blanks and repeats dropped, order kept."""
+    return list(dict.fromkeys(name for name in (' '.join(line.split()) for line in value.splitlines()) if name))
+
+
 def text(value, role='muted'):
     widget=QLabel(value); widget.setObjectName(role); widget.setWordWrap(True); return widget
 
@@ -46,8 +51,9 @@ class Home(QWidget):
         self.nav_buttons={}
         def nav_button(key,title,signal):
             b=QPushButton(title); b.setObjectName('nav'); b.setIconSize(QSize(18,18)); b.clicked.connect(signal); self.nav_buttons[key]=b; return b
-        for key,title,signal in [('plus','New project',lambda:self.create_requested.emit('classification')),
-                                 ('folder-open','Open project',self.open_requested.emit),('users','Join team',self.join_requested.emit)]:
+        # Slots must not return a value (emit() returns True), so signals are chained or wrapped.
+        for key,title,signal in [('plus','New project',self.create_default),
+                                 ('folder-open','Open project',self.open_requested),('users','Join team',self.join_requested)]:
             nav.addWidget(nav_button(key,title,signal))
         nav.addStretch(); nav.addWidget(text('YOUR WORKSPACE\nSolo or together. Your data.'))
         nav.addWidget(nav_button('theme','Light / dark',self.theme_requested))
@@ -60,7 +66,7 @@ class Home(QWidget):
         grid=QGridLayout(); grid.setSpacing(12)
         for i,(key,(title,description,_)) in enumerate(PIPELINES.items()):
             card=pipeline_card(title,description)
-            card.setToolTip(description); card.clicked.connect(lambda checked=False,k=key:self.create_requested.emit(k))
+            card.setToolTip(description); card.clicked.connect(self.creator(key))
             grid.addWidget(card,i//2,i%2)
         layout.addLayout(grid); layout.addSpacing(14)
         row=QHBoxLayout(); row.addWidget(text('Continue working','cardTitle')); row.addStretch()
@@ -69,7 +75,7 @@ class Home(QWidget):
         b=QPushButton('Open another…'); b.clicked.connect(self.open_requested); row.addWidget(b); layout.addLayout(row)
         self.recents=QListWidget(); self.recents.setMaximumHeight(260)
         self.recents.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); self.recents.setTextElideMode(Qt.ElideMiddle)
-        self.recents.itemDoubleClicked.connect(lambda item:self.continue_requested.emit(item.data(Qt.UserRole)))
+        self.recents.itemDoubleClicked.connect(self.resume_item)
         layout.addWidget(self.recents)
         self.empty=text('No recent projects yet. Create your first project above.'); layout.addWidget(self.empty)
         layout.addStretch(1)
@@ -98,6 +104,17 @@ class Home(QWidget):
     def resume(self):
         item=self.recents.currentItem()
         if item: self.continue_requested.emit(item.data(Qt.UserRole))
+
+    def resume_item(self, item):
+        self.continue_requested.emit(item.data(Qt.UserRole))
+
+    def create_default(self):
+        self.create_requested.emit('classification')
+
+    def creator(self, key):
+        def request(checked=False):
+            self.create_requested.emit(key)
+        return request
 
 
 class CreateProjectDialog(QDialog):
@@ -133,10 +150,12 @@ class CreateProjectDialog(QDialog):
             QMessageBox.warning(self,'Project location','Choose an existing parent folder.'); return
         if self.folder.exists() and any(self.folder.iterdir()):
             QMessageBox.warning(self,'Folder already exists','Choose a new name; this folder is not empty.'); return
-        labels=[s.strip() for s in self.classes.toPlainText().splitlines() if s.strip()]
-        if len(labels)!=len(set(labels)) or any(len(s)>120 for s in labels):
-            QMessageBox.warning(self,'Labels','Use unique labels of 1–120 characters.'); return
+        if any(len(s)>120 for s in self.labels):
+            QMessageBox.warning(self,'Labels','Use labels of 1–120 characters.'); return
         self.accept()
+
+    @property
+    def labels(self): return label_lines(self.classes.toPlainText())
 
     @property
     def folder(self): return Path(self.location.text())/self.name.text().strip()
