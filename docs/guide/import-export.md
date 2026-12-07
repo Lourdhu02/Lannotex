@@ -77,34 +77,60 @@ yolo detect train data=Lannotex-export-1a2b3c4d/data.yaml model=yolo11n.pt
 
 ## Importing annotations
 
-**Project → Import annotations…** and **Import LabelMe folder…** accept any of these, and
-work out which one you gave them:
+**Project → Import annotations…** (a file) and **Import LabelMe folder…** (any dataset folder,
+despite the name) accept any of these, and work out which one you gave them:
 
 | Give it | Recognised by |
 | --- | --- |
 | **LabelMe** `.json` file or folder | `shapes` in the file |
-| **COCO** `.json` | `images`, `annotations` and `categories` |
-| **YOLO** dataset folder | a `data.yaml`, or `images/` beside `labels/` |
-| **Pascal VOC** folder or `.xml` | an `Annotations/` folder, or XML files |
-| **Native JSONL** export | the `.jsonl` suffix |
+| **COCO** `.json`, or a folder that holds one | `images` and `annotations` in the file, however large it is |
+| **YOLO** dataset folder, or its `data.yaml` | a `data.yaml`, `images/` beside `labels/`, or `.txt` files beside the images with a `classes.txt` |
+| **Pascal VOC** folder or `.xml` | an `Annotations/` folder (also inside `VOCdevkit/VOC2012/`), or XML files whose root is `<annotation>` |
+| **Native JSONL** export | the `.jsonl` suffix, or the export folder |
+| Any **Lannotex export folder** | its `manifest.json`, which names the format |
 
 On the command line, `lannotex import <project> <source>` does the same, and `--format`
-overrides the detection.
+overrides the detection. It exits with status 1, and one line saying why, when the project
+or source is missing, the format cannot describe the source, or nothing could be imported.
 
 What carries over:
 
-- **COCO**: boxes, and polygon segmentation. RLE masks are counted and skipped.
+- **COCO**: boxes, and polygon segmentation. An object made of several regions becomes one
+  polygon per region. RLE masks are counted and skipped. Images are looked for beside the
+  JSON, in `images/`, and in sibling folders, so `annotations/instances_train2017.json` with
+  `train2017/` next to it works as it is. A folder with one JSON per split (Roboflow) is read
+  whole.
 - **YOLO**: boxes, and segmentation lines with three or more points. Class names come from
-  `data.yaml`, or `classes.txt`/`classes.json`. Every split folder is read.
+  `data.yaml` (list or mapping, class ids kept as written), or `classes.txt`/`classes.json`.
+  Every split folder is read, in either `images/train` or `train/images` order. A label
+  belongs to the image with the same name, so `frame.rf.0a1b.txt` goes with
+  `frame.rf.0a1b.jpg`. A `data.yaml` kept apart from the data is followed through its
+  `path:`. Prediction files (a confidence column) and pose labels are counted and skipped.
 - **VOC**: boxes. VOC stores no polygons, so a polygon exported to VOC returns as its box.
+- **Native JSONL**: everything, including annotation ids. Label colours and labels no shape
+  uses return when the export's `labels.json` and `classes.json` are still beside it.
 
 A line or shape that cannot be represented is counted and reported in the import summary; it
-never stops the rest of the file.
+never stops the rest of the file, and a file that cannot be read never stops the files after
+it. A shape that reaches past the image edge is clamped to it in every format, and one that
+lies wholly outside is skipped.
+
+An image is imported as **No targets** only when its annotation file really says it is
+empty: an empty YOLO label file, a COCO image with no annotations, a VOC file with no
+objects. If it had shapes and every one of them was skipped, it arrives **unlabelled**
+instead, and the summary says how many did, so a dataset Lannotex could not fully read never
+turns into background images.
 
 Each referenced image is checked: it must exist, and its dimensions must match the
-annotation file. Labels you don't have yet are created. An image that already has
-annotations or a draft in the project is **skipped, never overwritten**. Errors are
-listed per file.
+annotation file (when the file gives none, they are read from the image). Labels you don't
+have yet are created. An image that already has annotations or a draft in the project is
+**skipped, never overwritten**. Errors are listed per file. If an image fails, nothing of it
+is left behind.
+
+!!! note "Importing an export back into the project it came from"
+    YOLO, COCO and VOC exports carry their own copy of each image, and an image is identified
+    by its path. Importing such an export into the project that produced it therefore adds
+    the copies as new images beside the originals. Import into a new project instead.
 
 See [Coming from LabelMe](../migrate-from-labelme.md) for which LabelMe shape types are
 supported.
