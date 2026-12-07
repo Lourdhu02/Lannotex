@@ -129,3 +129,23 @@ def test_thumbnail_prune_survives_a_vanishing_file(tmp_path,monkeypatch):
         return real(self,*a,**k)
     monkeypatch.setattr(Path,'stat',stat)
     assert prune(tmp_path/'cache',10**9)==100
+
+
+def test_rotated_tiff_sizes_are_repaired_once_and_reimport_refreshes_a_replaced_file(tmp_path):
+    from PIL import Image
+    from lannotex.storage import Project
+    from lannotex.workers import repair_tiff_sizes, stored_size
+    picture = tmp_path / "scan.tif"
+    exif = Image.Exif(); exif[274] = 6
+    Image.new("RGB", (60, 20), "red").save(picture, exif=exif)
+    right = stored_size(picture)
+    project = Project(tmp_path)
+    project.add_batch([(project.reference(picture), right[1], right[0])])  # as 0.4 stored it
+    assert repair_tiff_sizes(project) == 1
+    row = project.images()[0]
+    assert (row["width"], row["height"]) == right
+    assert repair_tiff_sizes(project) == 0 and project.setting("tiff_sizes_checked")
+    assert project.add_batch([(project.reference(picture), 400, 300)]) == 0  # replaced in place
+    row = project.images()[0]
+    assert (row["width"], row["height"]) == (400, 300)
+    project.close()

@@ -43,6 +43,20 @@ def stored_size(path):
     with Image.open(path) as image: return display_size(image)
 
 
+def repair_tiff_sizes(project):
+    """0.4 and earlier stored rotated TIFFs with width and height swapped. Re-read them once."""
+    if project.setting('tiff_sizes_checked'): return 0
+    fixed = 0
+    rows = project.conn.execute("SELECT path,width,height FROM images WHERE lower(path) LIKE '%.tif' OR lower(path) LIKE '%.tiff'").fetchall()
+    for row in rows:
+        try: size = stored_size(project.resolve(row['path']))
+        except Exception: continue  # missing or unreadable now; relinking records the right size
+        if size != (row['width'], row['height']):
+            project.add_batch([(row['path'], *size)]); fixed += 1
+    project.set_setting('tiff_sizes_checked', True)
+    return fixed
+
+
 def check_readable(path):
     """Raise if the file cannot be decoded. verify() does not notice a JPEG cut short, so
     look for its end-of-image marker; scan data never contains one."""

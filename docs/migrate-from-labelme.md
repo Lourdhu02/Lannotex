@@ -6,7 +6,7 @@ and still hand files back to LabelMe users.
 ## Import a LabelMe folder
 
 1. Create a project (**Combined pipeline** enables every tool).
-2. Choose **Project → Import LabelMe folder…** and select the folder that contains your
+2. Choose **Project → Import dataset folder…** and select the folder that contains your
    LabelMe `.json` files. Subfolders are included. Use **Import annotations…** for a single
    file.
 3. Lannotex reads each file, finds the image through its `imagePath`, checks that the

@@ -26,7 +26,7 @@ from .tiles import Pyramid, cache_dir as tile_cache_dir, prune as prune_tiles
 from .icons import icon, logo
 from .storage import ConflictError, Project, atomic_text
 from .theme import apply_theme
-from .workers import FORMATS, ImageLoader, Job, import_images
+from .workers import FORMATS, ImageLoader, Job, import_images, repair_tiff_sizes, stored_size
 from .home import Home, CreateProjectDialog, PIPELINES, label_lines
 from .team import TeamClient, TeamServer, add_member, sync_replica, resolve_conflict
 
@@ -174,7 +174,7 @@ class Main(QMainWindow):
         middle.addLayout(tools)
         self.canvas=Canvas(); self.canvas.edited.connect(self.commit); self.canvas.selected.connect(self.selection_changed)
         self.canvas.message.connect(self.notice); self.canvas.zoomed.connect(self.zoom_changed)
-        self.canvas.tiles_wanted.connect(self.request_tiles)
+        self.canvas.tiles_wanted.connect(self.request_tiles); self.canvas.mode_changed.connect(self.show_tool)
         self.canvas.show_minimap=self.settings.value('minimap',True,type=bool); self.canvas.show_grid=self.settings.value('pixel_grid',True,type=bool)
         middle.addWidget(self.canvas,1)
         footer=QHBoxLayout(); self.prev_button=button('',lambda:self.navigate(-1)); self.prev_button.setToolTip('Previous image (Alt+Left)')
@@ -277,7 +277,7 @@ class Main(QMainWindow):
         add(file,'New project…',self.new_project); add(file,'Open project…',self.open_project,'open')
         add(file,'Import image folder…',self.import_folder,'import'); add(file,'Import image files…',self.import_files)
         add(file,'Import annotations…',self.import_annotation_dialog)
-        add(file,'Import LabelMe folder…',lambda:self.import_annotation_dialog(folder=True)); file.addSeparator()
+        add(file,'Import dataset folder…',lambda:self.import_annotation_dialog(folder=True)); file.addSeparator()
         add(file,'Save',self.save_now,'save'); add(file,'Save && next',self.save_next,'save_next')
         add(file,'Export…',self.export_dialog); add(file,'Backup project…',self.backup_dialog)
         add(file,'Restore backup…',self.restore_dialog); add(file,'Relink current image…',self.relink_dialog)
@@ -414,6 +414,8 @@ class Main(QMainWindow):
         if not self.save(): return False
         try: next_project=Project(folder,create=create)
         except Exception as error: self.fail('Cannot open project',error); return False
+        try: repaired=repair_tiff_sizes(next_project)
+        except Exception: repaired=0  # a read-only or busy project still opens
         self.timer.stop(); self.token+=1
         self.sync_timer.stop(); self.team_client=client; self.team_token=''
         if self.project: self.project.close()
@@ -433,7 +435,8 @@ class Main(QMainWindow):
         self.filter.blockSignals(True); self.filter.setCurrentIndex(0); self.filter.blockSignals(False)
         # Set the badge first: opening the first image may replace it with "Recovered draft".
         self.set_save_state('Saved'); self.refresh_labels(); self.refresh_images(); self.refresh_controls()
-        self.notice('Project open. Add labels, import images, and start annotating.')
+        self.notice(f'Project open. Corrected the stored size of {repaired:,} rotated TIFF images.' if repaired
+                    else 'Project open. Add labels, import images, and start annotating.')
         if self.team_client: self.sync_timer.start()
         return True
 
@@ -494,14 +497,17 @@ class Main(QMainWindow):
             cached=self.cached_pyramid(path,record)
             if cached is not None:
                 # Reopening a huge image: its tiles are already on disk, so skip decoding the source.
-                self.image_ready(self.token,cached.compose(cached.preview_level()))
+                preview=cached.compose(cached.preview_level())
+            if cached is not None and preview is not None:
+                self.image_ready(self.token,preview)
                 self.canvas.set_pyramid(cached); self.canvas.tiles_requested=True
+            # A damaged tile makes compose() fail and marks its level for rebuilding; decode the source instead.
             else: self.loader.request(self.token,path)
 
     def cached_pyramid(self,path,record):
         if not record['width'] or not record['height']: return None
         try: pyramid=Pyramid(path,record['width'],record['height'],self.tile_cache_root)
-        except OSError: return None
+        except (OSError,ValueError): return None
         return pyramid if pyramid.complete() else None
 
     @Slot(object,object)
@@ -550,7 +556,10 @@ class Main(QMainWindow):
 
     @Slot()
     def tiles_finished(self):
-        self.tile_job=None; self.canvas.update()
+        self.tile_job=None
+        # A build cancelled for the previous image may have swallowed this image's request; ask again.
+        if self.canvas.pyramid is None or not self.canvas.pyramid.complete(): self.canvas.reset_tile_request()
+        self.canvas.update()
 
     def cancel_tiles(self):
         if self.tile_job: self.tile_job.cancel.set()
@@ -663,6 +672,11 @@ class Main(QMainWindow):
         if not self.current or self.loading: return
         self.canvas.cancel()
         if self.document.redo(): self.document_changed()
+
+    @Slot(str)
+    def show_tool(self,mode):
+        """The canvas changed tool by itself (a redraw finished); only the buttons follow."""
+        for m,b in self.tool_buttons.items(): b.setChecked(m==mode)
 
     def set_tool(self,mode):
         if not self.current or self.loading: return
@@ -877,7 +891,11 @@ class Main(QMainWindow):
             self.refresh_images(); self.refresh_labels(); self.adopt_external_change()
             text=f"Imported {result['added']:,} images"+(' · cancelled' if result.get('cancelled') else '')
             shapes=result.get('skipped_shapes') or {}
-            details=([('Shapes skipped:\n'+'\n'.join(f'  {n:,} × {reason}' for reason,n in sorted(shapes.items())))] if shapes else [])+(['\n'.join(result['errors'])] if result.get('errors') else [])
+            adjusted=result.get('adjusted_shapes') or {}
+            details=[]
+            for title,counts in (('Shapes adjusted',adjusted),('Shapes skipped',shapes)):
+                if counts: details.append(title+':\n'+'\n'.join(f'  {n:,} × {reason}' for reason,n in sorted(counts.items())))
+            if result.get('errors'): details.append('\n'.join(result['errors']))
             if details: self.show_report('Import summary',text+'\n\n'+'\n\n'.join(details))
             self.notice(text)
         elif self.job_kind=='export':
@@ -981,10 +999,7 @@ class Main(QMainWindow):
         path,_=QFileDialog.getOpenFileName(self,'Locate this image','',IMAGE_FILTER)
         if not path: return
         try:
-            from PIL import Image
-            with Image.open(path) as im:
-                w,h=im.size
-                if im.getexif().get(274,1) in (5,6,7,8): w,h=h,w
+            w,h=stored_size(path)
             self.project.relink(self.current['id'],path,w,h)
             self.current=dict(self.project.image(self.current['id'])); self.token+=1; self.loading=True
             self.loader.request(self.token,path); self.model.invalidate()

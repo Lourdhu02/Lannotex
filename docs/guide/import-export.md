@@ -106,7 +106,7 @@ yolo detect train data=Lannotex-export-1a2b3c4d/data.yaml model=yolo11n.pt
 
 ## Importing annotations
 
-**Project → Import annotations…** (a file) and **Import LabelMe folder…** (any dataset folder,
+**Project → Import annotations…** (a file) and **Import dataset folder…** (any dataset folder,
 despite the name) accept any of these, and work out which one you gave them:
 
 | Give it | Recognised by |

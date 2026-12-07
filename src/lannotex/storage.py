@@ -178,8 +178,10 @@ class Project:
 
     def add_batch(self, records):
         with self.conn:
-            inserted = self.conn.executemany('INSERT OR IGNORE INTO images(path,width,height) VALUES(?,?,?)', records)
-            return inserted.rowcount
+            inserted = self.conn.executemany('INSERT OR IGNORE INTO images(path,width,height) VALUES(?,?,?)', records).rowcount
+            # A file replaced in place keeps its row; a stale size would misplace every pixel export.
+            self.conn.executemany('UPDATE images SET width=?2,height=?3 WHERE path=?1 AND (width!=?2 OR height!=?3)', records)
+            return inserted
 
     def images(self): return self.conn.execute('SELECT * FROM images ORDER BY path').fetchall()
     def image(self, ident): return self.conn.execute('SELECT * FROM images WHERE id=?', (ident,)).fetchone()
