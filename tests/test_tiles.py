@@ -236,3 +236,24 @@ def test_prune_keeps_the_pyramid_viewed_last(tmp_path, qt):
     assert pyramids[0].folder.is_dir() and not pyramids[1].folder.exists() and not pyramids[2].folder.exists()
     (root / "stray.txt").write_text("not a pyramid")
     assert prune(root, budget=0) == 0
+
+
+def test_prune_leaves_a_pyramid_opened_while_it_was_measuring(tmp_path, qt, monkeypatch):
+    root = tmp_path / "cache"
+    used = Pyramid(source_image(tmp_path, 1200, 1200, "used.png"), 1200, 1200, root)
+    idle = Pyramid(source_image(tmp_path, 1200, 1200, "idle.png"), 1200, 1200, root)
+    for age, pyramid in enumerate((used, idle)):
+        build(pyramid)
+        os.utime(pyramid.folder, (1000 + age, 1000 + age))
+    real = sorted
+
+    def open_meanwhile(folders):
+        # The window opens the oldest pyramid after prune() has measured it, before it deletes.
+        assert used.compose(used.preview_level()) is not None
+        return real(folders)
+
+    monkeypatch.setattr("builtins.sorted", open_meanwhile)
+    prune(root, budget=0)
+    monkeypatch.undo()
+    assert used.folder.is_dir() and not idle.folder.exists()
+    assert Pyramid(used.path, 1200, 1200, root).compose(0) is not None
