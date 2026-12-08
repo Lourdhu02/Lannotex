@@ -6,7 +6,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [1.0.0] — 2026-12-07
+## [1.0.0] — 2026-12-08
 
 The stability release. Every part of Lannotex was audited by reproducing failures first, and
 about eighty confirmed bugs were fixed, each with a regression test. No new feature areas: what
@@ -45,6 +45,10 @@ was there now does what it says. The test suite grew from 96 tests to more than 
   folder clean so it can be retried.
 - A project from a newer Lannotex is refused before anything in it is changed.
 - A failed save no longer cancels the pending recovery draft.
+- A project with one unreadable annotation row from 0.3 or earlier could not be opened at all.
+- After choosing "keep my version" in a conflict, a crash before the save finished raised the same
+  conflict again on reopening.
+- The start-up cache clean-up could delete the tiles of an image opened while it was running.
 - Rotated TIFFs were stored with width and height swapped, so pixel-based exports of them were
   wrong. They import correctly now, and existing projects are corrected once when opened.
 
