@@ -5,6 +5,7 @@ from __future__ import annotations
 import heapq
 import json
 import math
+import threading
 import uuid
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -31,7 +32,7 @@ class Annotation:
 
     @classmethod
     def from_dict(cls, data: dict) -> "Annotation":
-        return cls(data["label"], data["kind"], copy_geometry(data.get("geometry", [])), data["id"])
+        return cls(data["label"], data["kind"], copy_geometry(data.get("geometry") or []), data["id"])
 
 
 def copy_geometry(geometry: Any) -> list:
@@ -42,7 +43,8 @@ def copy_geometry(geometry: Any) -> list:
 
 
 def finite_unit(n: Any) -> bool:
-    return isinstance(n, (float, int)) and not isinstance(n, bool) and math.isfinite(n) and 0 <= n <= 1
+    # Range first: math.isfinite raises OverflowError on an int too large for a float.
+    return isinstance(n, (float, int)) and not isinstance(n, bool) and 0 <= n <= 1 and math.isfinite(n)
 
 
 def box_valid(box: Any) -> bool:
@@ -131,7 +133,9 @@ def validate(a: Annotation, labels: Iterable[str]) -> list[str]:
     errors: list[str] = []
     if not isinstance(a.id, str) or not a.id.strip():
         errors.append("Missing annotation ID")
-    if a.label not in labels:
+    if not isinstance(a.label, str):
+        errors.append("Label must be text")
+    elif a.label not in labels:
         errors.append(f"Unknown label: {a.label}")
     if a.kind not in KINDS:
         errors.append("Unknown annotation type")
@@ -152,6 +156,11 @@ def validate(a: Annotation, labels: Iterable[str]) -> list[str]:
     return errors
 
 
+def _size(a: Annotation) -> int:
+    """Vertex count used to spot in-place edits; malformed geometry must not raise here."""
+    return len(a.geometry) if isinstance(a.geometry, list) else -1
+
+
 class ValidationCache:
     """Memoizes validate() per annotation object.
 
@@ -165,26 +174,33 @@ class ValidationCache:
         self._entries: OrderedDict[int, tuple[Annotation, int, list[str]]] = OrderedDict()
         self._labels: frozenset[str] | None = None
         self._limit = limit
+        # Shared by the UI thread, import jobs and the team host's request threads.
+        self._lock = threading.Lock()
 
     def clear(self) -> None:
-        self._entries.clear()
-        self._labels = None
+        with self._lock:
+            self._entries.clear()
+            self._labels = None
 
     def validate(self, a: Annotation, labels: Iterable[str]) -> list[str]:
         known = labels if isinstance(labels, frozenset) else frozenset(labels)
-        if known != self._labels:
-            self._entries.clear()
-            self._labels = known
         key = id(a)
-        hit = self._entries.get(key)
-        if hit is not None and hit[0] is a and hit[1] == len(a.geometry):
-            self._entries.move_to_end(key)
-            return hit[2]
+        size = _size(a)
+        with self._lock:
+            if known != self._labels:
+                self._entries.clear()
+                self._labels = known
+            hit = self._entries.get(key)
+            if hit is not None and hit[0] is a and hit[1] == size:
+                self._entries.move_to_end(key)
+                return hit[2]
         errors = validate(a, known)
-        self._entries[key] = (a, len(a.geometry), errors)
-        self._entries.move_to_end(key)
-        while len(self._entries) > self._limit:
-            self._entries.popitem(last=False)
+        with self._lock:
+            if known == self._labels:
+                self._entries[key] = (a, size, errors)
+                self._entries.move_to_end(key)
+                while len(self._entries) > self._limit:
+                    self._entries.popitem(last=False)
         return errors
 
 
@@ -194,25 +210,30 @@ class JsonCache:
     def __init__(self, limit: int = 4096) -> None:
         self._entries: OrderedDict[int, tuple[Annotation, int, str]] = OrderedDict()
         self._limit = limit
+        self._lock = threading.Lock()
 
     def clear(self) -> None:
-        self._entries.clear()
+        with self._lock:
+            self._entries.clear()
 
     def dumps(self, a: Annotation) -> str:
         key = id(a)
-        hit = self._entries.get(key)
-        if hit is not None and hit[0] is a and hit[1] == len(a.geometry):
-            self._entries.move_to_end(key)
-            return hit[2]
+        size = _size(a)
+        with self._lock:
+            hit = self._entries.get(key)
+            if hit is not None and hit[0] is a and hit[1] == size:
+                self._entries.move_to_end(key)
+                return hit[2]
         # json.dumps only reads the geometry, so serialize the live lists instead of a copy.
         text = json.dumps(
             {"label": a.label, "kind": a.kind, "geometry": a.geometry, "id": a.id},
             separators=(",", ":"),
         )
-        self._entries[key] = (a, len(a.geometry), text)
-        self._entries.move_to_end(key)
-        while len(self._entries) > self._limit:
-            self._entries.popitem(last=False)
+        with self._lock:
+            self._entries[key] = (a, size, text)
+            self._entries.move_to_end(key)
+            while len(self._entries) > self._limit:
+                self._entries.popitem(last=False)
         return text
 
 
@@ -242,6 +263,8 @@ def validate_all(
     check = cache.validate if cache is not None else validate
     for a in annotations:
         errors.extend(check(a, labels))
+        if not isinstance(a.id, str) or not isinstance(a.label, str):
+            continue  # already reported by validate(); unhashable values must not raise below
         if a.id in seen:
             errors.append(f"Duplicate annotation ID: {a.id}")
         seen.add(a.id)
@@ -336,6 +359,9 @@ class Document:
         return edit
 
     def change(self, annotations: Sequence[Annotation], negative: bool = False) -> bool:
+        if len({a.id for a in annotations}) != len(annotations):
+            # A duplicate would be recorded as "added", and undoing it would delete the original.
+            raise ValueError("Duplicate annotation ID")
         edit = self._diff(annotations, negative)
         if edit.empty():
             return False
@@ -388,11 +414,11 @@ class Document:
         return '{"undo":[' + undo + '],"redo":[' + redo + "]}"
 
     def restore_history(self, state: dict | None) -> None:
-        if not state:
+        if not state or not isinstance(state, dict):
             return
         try:
             self.undo_stack = [Edit.from_dict(e) for e in state.get("undo", ())][-HISTORY_LIMIT:]
             self.redo_stack = [Edit.from_dict(e) for e in state.get("redo", ())][-HISTORY_LIMIT:]
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError, AttributeError):
             self.undo_stack = []
             self.redo_stack = []

@@ -6,11 +6,14 @@ and still hand files back to LabelMe users.
 ## Import a LabelMe folder
 
 1. Create a project (**Combined pipeline** enables every tool).
-2. Choose **Project → Import LabelMe folder…** and select the folder that contains your
+2. Choose **Project → Import dataset folder…** and select the folder that contains your
    LabelMe `.json` files. Subfolders are included. Use **Import annotations…** for a single
    file.
 3. Lannotex reads each file, finds the image through its `imagePath`, checks that the
-   dimensions match, and creates any missing labels.
+   dimensions match, and creates any missing labels. A Windows path in `imagePath`
+   (`..\images\a.jpg`) is understood on any system, and when the path no longer exists the
+   image with the same name beside the JSON is used. If the file has no `imageWidth` or
+   `imageHeight`, they are read from the image.
 
 Your LabelMe JSON files and images are left untouched.
 
@@ -18,8 +21,8 @@ Your LabelMe JSON files and images are left untouched.
 
 | LabelMe | Lannotex |
 | --- | --- |
-| `rectangle` shapes | Bounding boxes |
-| `polygon` shapes | Polygons |
+| `rectangle` shapes (two corners, or all four) | Bounding boxes |
+| `polygon` shapes | Polygons (a repeated closing point is dropped) |
 | `circle` shapes | Polygons (32 points around the circle) |
 | `rotation` (rotated rectangle) shapes | Polygons with the four corners |
 | `flags` set to `true` | Image classes |
@@ -30,7 +33,10 @@ Your LabelMe JSON files and images are left untouched.
       still imports, and the import summary lists how many of each were skipped. Support
       for these shapes is planned.
     - Shapes with invalid geometry, such as a polygon with fewer than 3 points, are skipped
-      and listed the same way.
+      and listed the same way. A shape that reaches past the image edge is clamped to it;
+      one that lies wholly outside is skipped.
+    - A file copied for an augmented image keeps its shapes: ids that are already in the
+      project are replaced with new ones.
     - `imageData` embedded in the JSON isn't used. The image file must exist on disk.
     - `group_id`, `description`, and per-shape `flags` aren't imported.
 

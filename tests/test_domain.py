@@ -41,3 +41,47 @@ def test_classification_cannot_carry_geometry():
 def test_negative_image_cannot_have_annotations():
     anns = [Annotation("cat", "classification")]
     assert validate_all(anns, {"cat"}, negative=True)
+
+
+def test_malformed_annotations_are_reported_not_raised():
+    from lannotex.domain import annotation_json
+    labels = {"cat"}
+    assert validate_all([Annotation.from_dict({"label": "cat", "kind": "classification", "geometry": None, "id": "x"})], labels) == []
+    assert validate_all([Annotation("cat", "box", None, "a")], labels)
+    assert validate_all([Annotation("cat", "box", [0, 0, 10**400, 1], "b")], labels)
+    assert validate_all([Annotation(["cat"], "box", [0, 0, .5, .5], "c")], labels)
+    assert validate_all([Annotation("cat", "box", [0, 0, .5, .5], ["d"])], labels)
+    assert annotation_json(Annotation("cat", "box", None, "e"))
+
+
+def test_duplicate_id_in_a_change_is_refused():
+    import pytest
+    from lannotex.domain import Document
+    first = Annotation("cat", "box", [0, 0, .5, .5], "same")
+    document = Document([first])
+    with pytest.raises(ValueError):
+        document.change([document.annotations[0], Annotation("cat", "box", [.5, .5, 1, 1], "same")])
+    assert len(document.annotations) == 1 and not document.undo_stack
+
+
+def test_unreadable_history_is_ignored():
+    from lannotex.domain import Document
+    for state in ([1], {"undo": [1]}, {"undo": 5}, {"undo": [{"updated": [1]}]}):
+        document = Document()
+        document.restore_history(state)
+        assert document.undo_stack == [] and document.redo_stack == []
+
+
+def test_caches_survive_concurrent_label_sets():
+    import threading
+    from lannotex.domain import validate_all as check
+    shapes = [Annotation("cat", "box", [0, 0, .5, .5]) for _ in range(50)]
+    failures = []
+    def work(labels):
+        try:
+            for _ in range(300): check(shapes, labels)
+        except Exception as error: failures.append(error)
+    threads = [threading.Thread(target=work, args=(labels,)) for labels in ({"cat"}, {"cat", "dog"}) * 2]
+    for t in threads: t.start()
+    for t in threads: t.join()
+    assert not failures

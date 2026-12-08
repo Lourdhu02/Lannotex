@@ -18,7 +18,7 @@ from pathlib import Path
 from PIL import Image, ImageOps
 from PySide6.QtGui import QImage, QPainter
 
-from .workers import to_qimage, to_rgb
+from .workers import describe, display_size, to_qimage, to_rgb
 
 TILE = 512
 QUALITY = 92
@@ -49,9 +49,22 @@ def levels_for(width: int, height: int) -> int:
     count = 1
     size = max(width, height)
     while size > TILE:
-        size //= 2
+        size = _half(size)
         count += 1
     return count
+
+
+def _half(size: int) -> int:
+    """One pyramid step. Image.reduce(2) rounds up, so the level sizes must too."""
+    return (size + 1) // 2
+
+
+def _touch(folder: Path) -> None:
+    """Mark a pyramid as just used, so prune() evicts by last use rather than build time."""
+    try:
+        os.utime(folder)
+    except OSError:
+        pass
 
 
 class Pyramid:
@@ -66,8 +79,10 @@ class Pyramid:
 
     # ---- geometry -------------------------------------------------------
     def level_size(self, level: int) -> tuple[int, int]:
-        factor = 2**level
-        return max(1, self.width // factor), max(1, self.height // factor)
+        width, height = self.width, self.height
+        for _ in range(level):
+            width, height = _half(width), _half(height)
+        return max(1, width), max(1, height)
 
     def grid(self, level: int) -> tuple[int, int]:
         w, h = self.level_size(level)
@@ -92,6 +107,8 @@ class Pyramid:
         """Stitch one whole level into a single image, for use as an instant preview."""
         if not self.has_level(level):
             return None
+        # Before reading, so a prune() running in the background sees this pyramid is in use.
+        _touch(self.folder)
         width, height = self.level_size(level)
         cols, rows = self.grid(level)
         canvas = QImage(width, height, QImage.Format_ARGB32_Premultiplied)
@@ -100,14 +117,31 @@ class Pyramid:
         try:
             for row in range(rows):
                 for col in range(cols):
+                    path = self.tile_path(level, col, row)
                     try:
-                        with Image.open(self.tile_path(level, col, row)) as tile:
+                        with Image.open(path) as tile:
                             painter.drawImage(col * TILE, row * TILE, to_qimage(tile))
                     except (OSError, ValueError):
+                        self.invalidate(level, path)
                         return None
         finally:
             painter.end()
         return canvas
+
+    def invalidate(self, level: int, tile: Path | None = None) -> None:
+        """A tile of a finished level turned out to be missing or unreadable: forget the level
+        so the next build() repairs it, instead of trusting the manifest forever."""
+        if tile is not None:
+            try:
+                tile.unlink()
+            except OSError:
+                pass
+        if level in self._done:
+            self._done.discard(level)
+            try:
+                self._save_manifest()
+            except OSError:
+                pass
 
     # ---- disk -----------------------------------------------------------
     @property
@@ -117,9 +151,9 @@ class Pyramid:
     def _load_manifest(self) -> None:
         try:
             data = json.loads(self.manifest.read_text(encoding="utf-8"))
-            if data.get("width") == self.width and data.get("height") == self.height:
-                self._done = {int(v) for v in data.get("levels", ())}
-        except (OSError, ValueError):
+            if isinstance(data, dict) and data.get("width") == self.width and data.get("height") == self.height:
+                self._done = {v for v in data.get("levels", ()) if type(v) is int and 0 <= v < self.levels}
+        except (OSError, ValueError, TypeError, AttributeError):
             self._done = set()
 
     def _save_manifest(self) -> None:
@@ -131,7 +165,7 @@ class Pyramid:
         os.replace(temp, self.manifest)
 
     def complete(self) -> bool:
-        return len(self._done) == self.levels
+        return self._done >= set(range(self.levels))
 
     def has_level(self, level: int) -> bool:
         return level in self._done
@@ -146,7 +180,21 @@ class Pyramid:
             return {"levels": self.levels, "skipped": True}
         self.folder.mkdir(parents=True, exist_ok=True)
         written = 0
-        with Image.open(self.path) as source:
+        try:
+            source = Image.open(self.path)
+        except Image.DecompressionBombError as error:
+            raise ValueError(describe(error)) from None
+        with source:
+            if display_size(source) != (self.width, self.height):
+                # The file was replaced, or the project recorded the wrong size. Tiles cut to
+                # the wrong grid would be reported complete and then fail to display.
+                shown = display_size(source)
+                raise ValueError(
+                    f"The image is {shown[0]} × {shown[1]} px but the project recorded "
+                    f"{self.width} × {self.height}. Import the image again to refresh it."
+                )
+            if cancel.is_set():
+                return {"levels": self.levels, "tiles": 0, "cancelled": True}
             # Rotate and convert only when the file actually needs it: at this size every
             # needless copy of the decoded image costs gigabytes.
             image = source
@@ -190,7 +238,8 @@ class Pyramid:
                     continue
                 box = (col * TILE, row * TILE, min((col + 1) * TILE, image.width), min((row + 1) * TILE, image.height))
                 if box[2] <= box[0] or box[3] <= box[1]:
-                    continue
+                    # Never let a level with holes be marked done.
+                    raise ValueError("Image is smaller than its tile grid")
                 fd, temp = tempfile.mkstemp(dir=folder, suffix=".jpg")
                 os.close(fd)
                 image.crop(box).save(temp, "JPEG", quality=QUALITY, subsampling=0)
@@ -204,14 +253,27 @@ def prune(root: Path, budget: int = DISK_BUDGET) -> int:
     folders = []
     total = 0
     for folder in Path(root).glob("*"):
-        if not folder.is_dir():
+        try:
+            if not folder.is_dir():
+                continue
+            size = 0
+            for f in folder.rglob("*.jpg"):
+                try:
+                    size += f.stat().st_size
+                except OSError:
+                    pass  # removed while we were looking
+            folders.append((folder.stat().st_mtime, size, folder))
+        except OSError:
             continue
-        size = sum(f.stat().st_size for f in folder.rglob("*.jpg"))
-        folders.append((folder.stat().st_mtime, size, folder))
         total += size
-    for _, size, folder in sorted(folders):
+    for seen, size, folder in sorted(folders):
         if total <= budget:
             break
+        try:
+            if folder.stat().st_mtime != seen:
+                continue  # opened or built while we were measuring: it is in use, leave it
+        except OSError:
+            continue
         shutil.rmtree(folder, ignore_errors=True)
         total -= size
     return total
@@ -224,10 +286,12 @@ class TileCache:
         self._entries: OrderedDict[tuple, QImage] = OrderedDict()
         self._bytes = 0
         self.budget = budget
+        self._touched: str | None = None
 
     def clear(self) -> None:
         self._entries.clear()
         self._bytes = 0
+        self._touched = None
 
     def get(self, pyramid: Pyramid, level: int, col: int, row: int) -> QImage | None:
         key = (str(pyramid.folder), level, col, row)
@@ -240,7 +304,12 @@ class TileCache:
             with Image.open(path) as tile:
                 image = to_qimage(tile)
         except (OSError, ValueError):
+            if pyramid.has_level(level):
+                pyramid.invalidate(level, path)
             return None
+        if self._touched != key[0]:
+            self._touched = key[0]
+            _touch(pyramid.folder)
         self._entries[key] = image
         self._bytes += image.sizeInBytes()
         while self._entries and self._bytes > self.budget:

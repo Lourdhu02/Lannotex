@@ -8,7 +8,7 @@ import tempfile
 from PIL import Image, ImageOps
 from PySide6.QtCore import QObject, QStandardPaths, QThreadPool, Signal, Slot
 from PySide6.QtGui import QIcon, QPixmap
-from .workers import Job, to_qimage
+from .workers import Job, to_qimage, to_rgb
 
 EDGE = 128
 DISK_BUDGET = 512 * 1024 * 1024
@@ -30,10 +30,16 @@ def make_thumbnail(folder, path, edge=EDGE):
     """Return a QImage thumbnail, creating the cached JPEG on first use."""
     target = thumbnail_file(folder, path)
     if target.is_file():
-        with Image.open(target) as cached: return to_qimage(cached)
+        try:
+            with Image.open(target) as cached: return to_qimage(cached)
+        except (OSError, ValueError):
+            # A cached file cut short by a crash or a cleaner: make it again rather than fail forever.
+            try: target.unlink()
+            except OSError: pass
     with Image.open(path) as image:
+        # JPEG decodes straight to a fraction of its size; other formats have to be read whole.
         image.draft('RGB', (edge, edge))
-        image = ImageOps.exif_transpose(image).convert('RGB')
+        image = to_rgb(ImageOps.exif_transpose(image))
         image.thumbnail((edge, edge), Image.Resampling.LANCZOS)
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, temp = tempfile.mkstemp(suffix='.jpg', dir=target.parent); os.close(fd)
@@ -46,7 +52,11 @@ def make_thumbnail(folder, path, edge=EDGE):
 
 def prune(folder, budget=DISK_BUDGET):
     """Delete least-recently-modified thumbnails until the cache fits the budget."""
-    files = [(f.stat().st_mtime, f.stat().st_size, f) for f in Path(folder).glob('*/*.jpg')]
+    files = []
+    for f in Path(folder).glob('*/*.jpg'):
+        try: stat = f.stat()
+        except OSError: continue  # removed while we were looking
+        files.append((stat.st_mtime, stat.st_size, f))
     total = sum(size for _, size, _ in files)
     for _, size, f in sorted(files):
         if total <= budget: break
@@ -71,15 +81,20 @@ class Thumbnails(QObject):
         self.pool.start(Job(lambda cancel, progress: prune(folder, budget)), -1)
 
     def get(self, path):
-        key = str(path)
+        name = str(path)
+        # Keyed by what is on disk now, so a replaced file gets a new thumbnail and a file that
+        # is not there yet is asked for again later instead of being remembered as blank.
+        try: stat = os.stat(name)
+        except OSError: return None
+        key = (name, stat.st_mtime_ns, stat.st_size)
         if key in self.memory:
             self.memory.move_to_end(key); return self.memory[key]
         if key not in self.pending:
             self.pending.add(key)
             folder = self.folder
             def work(cancel, progress):
-                try: return key, make_thumbnail(folder, key)
-                except Exception: return key, None  # unreadable image: remember "no thumbnail", don't retry
+                try: return key, make_thumbnail(folder, name)
+                except Exception: return key, None  # unreadable as it stands: don't retry until the file changes
             job = Job(work)
             job.events.result.connect(self._done)
             self.pool.start(job, next(self.order))
@@ -95,7 +110,7 @@ class Thumbnails(QObject):
         self.pending.discard(key)
         self.memory[key] = pixmap
         while len(self.memory) > self.limit: self.memory.popitem(last=False)
-        self.ready.emit(key)
+        self.ready.emit(key[0])
 
     def clear(self):
         self.memory.clear()

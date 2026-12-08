@@ -22,7 +22,7 @@ saved by a *newer* version refuses to open in an older one rather than risk dama
 
 | Layer | What it does |
 | --- | --- |
-| **Recovery drafts** | Every edit is written to a per-image draft immediately. |
+| **Recovery drafts** | Every edit is written to a per-image draft within a quarter of a second. |
 | **Autosave** | Drafts are committed 700 ms after you stop editing. |
 | **Transactional saves** | A save either completes fully or changes nothing. |
 | **Validation** | Invalid geometry is rejected before it is stored. |

@@ -6,6 +6,109 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.0] — 2026-12-08
+
+The stability release. Every part of Lannotex was audited by reproducing failures first, and
+about eighty confirmed bugs were fixed, each with a regression test. No new feature areas: what
+was there now does what it says. The test suite grew from 96 tests to more than 300.
+
+### Changed
+
+- **Exports copy images instead of hard-linking them.** A hard link is the original file under a
+  second name, so any tool that rewrote an exported image also rewrote your original. Pass
+  `--link` to `lannotex export` to keep the old space-saving behaviour.
+- **Detection exports no longer turn annotated images into background.** YOLO boxes writes a
+  polygon as its bounding box, and YOLO segments writes a box as a four-corner polygon; both were
+  dropped before, leaving an empty label file. Never-annotated images and images with only
+  classes are left out of YOLO, COCO and Pascal VOC, and counted in the summary.
+- **A save conflict in a solo project opens a choice** — keep my version, use the saved version,
+  or cancel — instead of a status message with no way forward.
+- Changing the filter or search no longer saves or leaves the open image.
+- Redrawing a shape returns to Select and keeps the shape's place in the list. Clicking the
+  first point closes a polygon, and Backspace removes the last point.
+- `lannotex export`, `import`, `analyze`, `new`, `host` and `invite` report a failure in one line
+  with exit code 1 instead of a traceback. `import` exits 1 when nothing was imported and
+  something went wrong; `--split` with a format that cannot be split is an error.
+- `lannotex host` requires `--cert` and `--key` together, and warns when it serves plain HTTP to
+  other computers. Limits: 15 s idle timeout, 8 connections per computer, 64 in total.
+- Label names can no longer contain line breaks or control characters, which broke XML and YAML
+  exports. Reviewer names must be unique.
+
+### Fixed
+
+**Your data**
+
+- Renaming a label could make a crash-recovered draft impossible to save, and undo could bring
+  the old name back. Undo could likewise resurrect a removed label.
+- A backup written over an older one could silently contain the old data. Backups are now a
+  single self-contained file, restore works from read-only media, and a failed restore leaves the
+  folder clean so it can be retried.
+- A project from a newer Lannotex is refused before anything in it is changed.
+- A failed save no longer cancels the pending recovery draft.
+- A project with one unreadable annotation row from 0.3 or earlier could not be opened at all.
+- After choosing "keep my version" in a conflict, a crash before the save finished raised the same
+  conflict again on reopening.
+- The start-up cache clean-up could delete the tiles of an image opened while it was running.
+- Rotated TIFFs were stored with width and height swapped, so pixel-based exports of them were
+  wrong. They import correctly now, and existing projects are corrected once when opened.
+
+**Export**
+
+- A YOLO split could leave an image in `train` and its label in `val` when the file name
+  contained `[`, `]`, `*` or `?`, and could leave `train` or `val` empty on small datasets.
+- Pascal VOC wrote `xmin > xmax` for boxes under a pixel wide, and invalid XML for unusual label
+  text. YOLO `data.yaml` mangled emoji in class names.
+- One over-long file name aborted the whole export and left a partial folder behind.
+- `analyze` now lists every image an export would skip. Native JSONL no longer drops images
+  whose file is missing, and carries label colours.
+
+**Import**
+
+- COCO files with more than a few dozen images were mistaken for LabelMe and imported nothing,
+  without a message. The standard `annotations/` plus sibling image folder layout now imports,
+  and every part of a multi-part segmentation is kept.
+- YOLO labels now match images whose names contain dots (Roboflow exports) or upper-case
+  extensions; flat, Label Studio and `path:`-based layouts are read; class names survive every
+  common `data.yaml` form.
+- One malformed record no longer aborts the import and leaves it half done.
+- An image whose shapes could all not be read arrives unlabelled, not as "No targets".
+- LabelMe files from another machine (Windows paths, missing sizes, a byte-order mark) import.
+
+**Workspace**
+
+- Importing annotations for the open image left the window stale and then locked the project on
+  that image, even after a restart.
+- Save & next under the Unlabeled filter skipped every other image.
+- Classification projects could not add, rename or remove a class; detection and segmentation
+  projects could not mark an image "No target objects".
+- The list selection was lost after an import or filter change, so Next jumped to the first image.
+- Arrow keys were swallowed everywhere, so lists and sliders could not be used from the keyboard.
+- The tool, image title and position of the previous project lingered after switching projects.
+- Remapped shortcuts now show on the tool buttons; the file dialogs list TIFF and BMP.
+
+**Images of any size**
+
+- Images above about 179 megapixels could not be imported or opened at all outside the
+  benchmark script. They open now.
+- One unreadable cached tile left an image on "Loading image…" permanently. The cache repairs
+  itself.
+- Tiles were never built for an image opened while the previous image's build was still stopping.
+- Float images rendered black and 16-bit thumbnails rendered white. Truncated JPEGs are rejected
+  at import instead of failing when opened.
+- A second mouse button during a drag could commit a stray shape; horizontal scrolling zoomed out.
+
+**Teams**
+
+- Two saves landing close together could leave a reviewer believing they held the newest
+  version, so their next save silently replaced work they had never seen.
+- One save the host refused blocked a reviewer's whole sync in both directions. It is now
+  reported, listed under Team, and the rest continues.
+- A TIFF or BMP on the host made every reviewer's sync fail. A download cut short was kept as if
+  complete. Restoring a backup on the host could let stale reviewer copies overwrite newer work.
+- In TLS mode, one idle connection could stall the host for everyone, and `--key` without
+  `--cert` silently served plain HTTP.
+- Lannotex 1.0 and 0.4 can still sync with each other in either direction.
+
 ## [0.4.0] — 2026-10-24
 
 A workspace you can actually work in on a laptop, and a window that closes when you ask it to.

@@ -325,3 +325,234 @@ def test_team_client_download_edit_save_sync(window,qt,tmp_path):
         assert host.conn.execute('SELECT member FROM team_audit ORDER BY id DESC LIMIT 1').fetchone()[0]=='Test reviewer'
         host.close(); window.sync_timer.stop()
     finally: server.stop()
+
+
+def many(tmp_path,count,tasks=('box','polygon','classification')):
+    root=tmp_path/'project'; p=Project(root); p.add_label('cat'); p.add_label('dog'); p.set_setting('tasks',list(tasks))
+    for i in range(count):
+        path=root/f'image-{i}.png'; Image.new('RGB',(64,36),'#e0e0e0').save(path); p.add_image(path,64,36)
+    p.close(); return root
+
+
+def settle(w,qt): wait_for(qt,lambda:not w.loader.active and not w.loading and not w.job)
+
+
+def test_save_and_next_under_a_filter_visits_every_image(window,qt,tmp_path):
+    w=window; open_ready(w,qt,many(tmp_path,6,('classification',)))
+    w.filter.setCurrentIndex(w.filter.findData('new')); qt.processEvents()
+    assert w.images.currentIndex().row()==0 and w.position.text()=='1 / 6'
+    visited=[]
+    for _ in range(6):
+        settle(w,qt); visited.append(Path(w.current['path']).name)
+        w.classes.item(0).setCheckState(Qt.Checked); w.save_next(); qt.processEvents()
+    assert visited==[f'image-{i}.png' for i in range(6)]
+    assert w.model.total==0 and w.model.record(0) is None and w.model.record(3) is None
+    assert {row['status'] for row in w.project.images()}=={'done'}
+
+
+def test_list_follows_the_open_image_after_a_reset(window,qt,tmp_path):
+    w=window; root=many(tmp_path,4); open_ready(w,qt,root)
+    w.navigate(2); settle(w,qt); assert Path(w.current['path']).name=='image-2.png'
+    w.refresh_images()  # what an import job, a filter or a search does to the list
+    assert w.images.currentIndex().row()==2 and w.position.text()=='3 / 4'
+    w.navigate(1); settle(w,qt); assert Path(w.current['path']).name=='image-3.png'
+    # A filter that hides the open image keeps it open, and Next steps to its neighbour.
+    w.navigate(-2); settle(w,qt); w.commit([Annotation('cat','box',[.1,.1,.4,.5])]); assert w.save()
+    w.filter.setCurrentIndex(w.filter.findData('new')); qt.processEvents()
+    assert Path(w.current['path']).name=='image-1.png' and w.images.currentIndex().row()==-1 and w.position.text()=='— / 3'
+    w.navigate(1); settle(w,qt); assert Path(w.current['path']).name=='image-2.png'
+
+
+def test_filter_applies_while_a_drawing_is_in_progress(window,qt,tmp_path):
+    w=window; open_ready(w,qt,many(tmp_path,3))
+    w.set_tool('polygon'); w.canvas.points=[[.2,.2],[.3,.3]]
+    w.filter.setCurrentIndex(w.filter.findData('done')); qt.processEvents()
+    assert w.model.status=='done' and w.model.total==0 and w.canvas.points  # the list matches the combo
+    w.canvas.cancel()
+
+
+def test_every_pipeline_can_manage_classes_and_mark_no_targets(window,qt,tmp_path,monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+    w=window
+    for number,tasks in enumerate([('classification',),('box',),('polygon',)]):
+        open_ready(w,qt,many(tmp_path/str(number),1,tasks))
+        assert w.negative.isVisible() and w.negative.isEnabled()
+        assert w.add_label_button.isVisible() and w.label_menu_button.isVisible()
+        w.negative.setChecked(True); assert w.save() and w.project.image(w.current['id'])['status']=='empty'
+    open_ready(w,qt,many(tmp_path/'classes',1,('classification',)))
+    assert not w.label_combo.isVisible()
+    monkeypatch.setattr(QInputDialog,'getText',lambda *a,**k:('bird',True)); w.add_label()
+    assert [w.classes.item(i).text() for i in range(w.classes.count())]==['bird','cat','dog']
+    w.classes.setCurrentItem(None); w.rename_label(); assert 'Highlight' in w.status.text()  # nothing highlighted, nothing renamed
+    w.classes.setCurrentRow(1); monkeypatch.setattr(QInputDialog,'getText',lambda *a,**k:('feline',True)); w.rename_label()
+    w.classes.setCurrentRow(1); w.remove_label()
+    assert [r['name'] for r in w.project.labels()]==['bird','feline']
+
+
+def test_import_behind_the_open_image_reloads_it(window,qt,tmp_path):
+    import json
+    from lannotex.importers import import_annotations
+    w=window; root=many(tmp_path,2); open_ready(w,qt,root)
+    source=tmp_path/'labels'; source.mkdir()
+    (source/'image-0.json').write_text(json.dumps({'imagePath':str(root/'image-0.png'),'imageWidth':64,'imageHeight':36,'flags':{},
+        'shapes':[{'label':'cat','shape_type':'rectangle','points':[[4,4],[30,20]]}]}))
+    w.start_job('annotations',lambda cancel,progress:import_annotations(root,source,cancel,progress)); settle(w,qt)
+    assert len(w.document.annotations)==1 and not w.dirty and len(w.canvas.annotations)==1
+    w.commit(w.document.annotations+[Annotation('cat','box',[.5,.5,.9,.9])]); assert w.save()
+    w.navigate(1); settle(w,qt); assert Path(w.current['path']).name=='image-1.png'
+
+
+def test_conflict_without_a_team_offers_a_way_out(window,qt,tmp_path,monkeypatch):
+    w=window; root=many(tmp_path,2); open_ready(w,qt,root)
+    other=Project(root,create=False)
+    def behind(): other.save_annotations(w.current['id'],[Annotation('dog','box',[0,0,.5,.5])])
+    behind(); mine=Annotation('cat','box',[.1,.1,.4,.5]); w.commit([mine])
+    monkeypatch.setattr(w,'ask_version',lambda:None)
+    assert not w.save() and w.dirty and 'failed' in w.save_badge.text().lower()
+    monkeypatch.setattr(w,'ask_version',lambda:'mine')
+    assert w.save() and not w.dirty
+    assert [a.label for a in other.load_annotations(w.current['id'])]==['cat']
+    behind(); w.commit([mine,Annotation('cat','box',[.5,.5,.9,.9])])
+    monkeypatch.setattr(w,'ask_version',lambda:'saved')
+    assert w.save() and not w.dirty and [a.label for a in w.document.annotations]==['dog']
+    assert w.project.conn.execute('SELECT COUNT(*) FROM drafts').fetchone()[0]==0
+    w.navigate(1); settle(w,qt); assert Path(w.current['path']).name=='image-1.png'
+    other.close()
+
+
+def test_autosave_conflict_opens_the_real_version_dialog(window,qt,tmp_path,monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    w=window; root=many(tmp_path,2); open_ready(w,qt,root)
+    other=Project(root,create=False)
+    other.save_annotations(w.current['id'],[Annotation('dog','box',[0,0,.5,.5])])
+    shown=[]
+    def answer(box):
+        shown.append([b.text() for b in box.buttons()]); next(b for b in box.buttons() if b.text()=='Keep my version').click()
+    monkeypatch.setattr(QMessageBox,'exec',answer)
+    w.commit([Annotation('cat','box',[.1,.1,.4,.5])]); w.autosave()
+    assert len(shown)==1 and 'Use the saved version' in shown[0]
+    assert not w.dirty and [a.label for a in other.load_annotations(w.current['id'])]==['cat']
+    other.close()
+
+
+def test_team_dialog_lists_saves_the_host_refused(window,qt,tmp_path,monkeypatch):
+    from PySide6.QtWidgets import QDialog, QListWidget
+    w=window; root=many(tmp_path,2); open_ready(w,qt,root)
+    w.project.set_setting('team_remote','http://127.0.0.1:1')
+    w.project.set_setting('team_rejected',{str(w.current['id']):{'fingerprint':'x','message':'Too many points'},'99999':{'message':'gone'}})
+    seen=[]
+    def capture(dialog):
+        lists=dialog.findChildren(QListWidget); seen.extend(lists[0].item(i).text() for i in range(lists[0].count()))
+    monkeypatch.setattr(QDialog,'exec',capture)
+    w.team_client_dialog()
+    assert seen==['image-0.png — refused by the host: Too many points']
+
+
+def test_failed_save_still_writes_the_recovery_draft(window,qt,tmp_path,monkeypatch):
+    w=window; open_ready(w,qt,many(tmp_path,1))
+    w.commit([Annotation('cat','box',[.1,.1,.4,.5])])
+    def full(*args,**kwargs): raise OSError('Disk full')
+    monkeypatch.setattr(w.project,'save_annotations',full)
+    assert not w.save() and not w.draft_timer.isActive()
+    assert w.project.conn.execute('SELECT COUNT(*) FROM drafts').fetchone()[0]==1
+    monkeypatch.undo(); assert w.save()
+
+
+def test_undo_cannot_restore_a_removed_label(window,qt,tmp_path):
+    w=window; open_ready(w,qt,many(tmp_path,2))
+    shape=Annotation('cat','box',[.1,.1,.4,.5]); w.commit([shape]); w.commit([])
+    w.label_combo.setCurrentText('cat'); w.remove_label()
+    assert [r['name'] for r in w.project.labels()]==['dog']
+    w.undo(); assert w.document.annotations==[] and w.save()
+    w.navigate(1); settle(w,qt); assert Path(w.current['path']).name=='image-1.png'
+
+
+def test_switching_projects_resets_tool_title_and_position(window,qt,tmp_path):
+    w=window; open_ready(w,qt,many(tmp_path/'a',1)); w.set_tool('polygon'); assert w.canvas.mode=='polygon'
+    open_ready(w,qt,many(tmp_path/'b',1,('box',)))
+    assert w.canvas.mode=='select' and [m for m,b in w.tool_buttons.items() if b.isChecked()]==['select']
+    assert w.pipeline_title.text()=='DETECTION'
+    empty=tmp_path/'empty'; Project(empty).close(); assert w.load_project(empty)
+    assert w.image_title.text()=='Annotation studio' and w.image_title.toolTip()=='' and w.position.text()=='— / —'
+
+
+def test_relink_updates_the_title_and_offers_every_format(window,qt,tmp_path,monkeypatch):
+    from PySide6.QtWidgets import QFileDialog
+    w=window; root=many(tmp_path,1); open_ready(w,qt,root)
+    moved=tmp_path/'moved.png'; Image.new('RGB',(64,36)).save(moved)
+    seen={}
+    def choose(parent,title,folder,pattern): seen['filter']=pattern; return str(moved),pattern
+    monkeypatch.setattr(QFileDialog,'getOpenFileName',choose); w.relink_dialog(); settle(w,qt)
+    assert w.image_title.text()=='moved.png' and 'moved.png' in w.image_title.toolTip()
+    assert all('*'+suffix in seen['filter'] for suffix in ('.tif','.tiff','.bmp','.jpg','.jpeg','.png','.webp'))
+
+
+def test_autosave_waits_for_a_drawing_instead_of_giving_up(window,qt,tmp_path):
+    w=window; open_ready(w,qt,many(tmp_path,1)); w.settings.setValue('autosave',True)
+    w.commit([Annotation('cat','box',[.1,.1,.4,.5])]); w.set_tool('polygon'); w.canvas.points=[[.2,.2],[.3,.3]]
+    hint=w.status.text(); w.timer.stop(); w.autosave()
+    assert w.dirty and w.timer.isActive() and w.status.text()==hint  # re-armed quietly
+    w.canvas.cancel(); wait_for(qt,lambda:not w.dirty)
+
+
+def test_recovered_draft_is_not_shown_as_saved(window,qt,tmp_path):
+    root=many(tmp_path,1); p=Project(root); p.save_draft(p.images()[0]['id'],[Annotation('cat','box',[.1,.1,.4,.5])]); p.close()
+    w=window; w.settings.setValue('autosave',False)
+    try:
+        open_ready(w,qt,root)
+        assert w.dirty and w.save_badge.text()=='Recovered draft'
+    finally: w.settings.setValue('autosave',True)
+
+
+def test_late_decode_after_close_is_ignored(qt,tmp_path):
+    w=Main(); w.show(); open_ready(w,qt,many(tmp_path,2))
+    token=w.token; w.close(); qt.processEvents()
+    w.image_ready(token,None); w.image_ready(w.token,None); w.prefetch_neighbors()  # must not raise
+    assert w.project is None and w.model.total==0
+
+
+def test_arrow_keys_reach_lists_and_sliders(window,qt,tmp_path):
+    w=window; open_ready(w,qt,many(tmp_path,3)); w.activateWindow(); qt.processEvents()
+    if QApplication.activeWindow() is not w: pytest.skip('the platform did not activate the window')
+    slider=w.adjust_sliders['brightness'][0]; w.view_section.set_open(True); slider.setFocus(); qt.processEvents()
+    QTest.keyClick(slider,Qt.Key_Right); assert slider.value()==1
+    w.images.setFocus(); QTest.keyClick(w.images,Qt.Key_Down); settle(w,qt)
+    assert w.images.currentIndex().row()==1
+    shape=Annotation('cat','box',[.1,.1,.4,.5]); w.commit([shape]); w.canvas.select(shape.id); w.canvas.setFocus()
+    QTest.keyClick(w.canvas,Qt.Key_Right); assert w.document.annotations[0].geometry[0]>.1  # still nudges a selection
+
+
+def test_slots_return_nothing(window,qt,tmp_path):
+    w=window; root=many(tmp_path,1)
+    assert w.open_recent(root) is None; settle(w,qt)
+    assert w.save_now() is None and w.autosave() is None and w.about.__name__=='about'
+    requested=[]; w.home.create_requested.connect(requested.append)
+    w.home.create_requested.disconnect(w.new_project)
+    assert w.home.creator('detection')() is None and w.home.create_default() is None
+    assert requested==['detection','classification']
+    w.home.create_requested.connect(w.new_project)
+    w.home.continue_requested.disconnect(w.open_recent)
+    assert w.home.resume_item(w.home.recents.item(0)) is None
+    w.home.continue_requested.connect(w.open_recent)
+
+
+def test_adding_a_label_does_not_relabel_the_selection(window,qt,tmp_path,monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+    w=window; open_ready(w,qt,many(tmp_path,1))
+    shape=Annotation('cat','box',[.1,.1,.4,.5]); w.commit([shape]); w.canvas.select(shape.id)
+    monkeypatch.setattr(QInputDialog,'getText',lambda *a,**k:('bird',True)); w.add_label()
+    assert w.document.annotations[0].label=='cat' and w.canvas.label=='bird'
+
+
+def test_remapped_shortcuts_reach_buttons(window,qt):
+    w=window; before=dict(w.bindings)
+    try:
+        w.bindings['box']='X'; w.bindings['undo']='Ctrl+U'; w.update_action_labels()
+        assert w.tool_buttons['box'].text()=='Box  X' and '(X)' in w.tool_buttons['box'].toolTip()
+        assert w.undo_button.toolTip()=='Undo (Ctrl+U)'
+    finally: w.bindings=before; w.update_action_labels()
+
+
+def test_new_project_classes_are_cleaned_and_deduplicated():
+    from lannotex.home import label_lines
+    assert label_lines('cat\n  dog \ncat\n\nbig\tcat\n')==['cat','dog','big cat']
