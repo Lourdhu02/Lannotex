@@ -156,3 +156,33 @@ def test_damaged_draft_history_does_not_block_loading(tmp_path):
     with p.conn: p.conn.execute("UPDATE drafts SET history='{not json'")
     assert p.load_history(image) is None
     p.close()
+
+def test_one_damaged_row_does_not_block_upgrading_an_old_project(tmp_path):
+    import sqlite3
+    from lannotex.storage import MIGRATIONS
+    c=sqlite3.connect(tmp_path/"project.sqlite3"); c.execute("CREATE TABLE migrations(version INTEGER PRIMARY KEY)")
+    for version,statements in enumerate(MIGRATIONS[:5],1):
+        for sql in statements: c.execute(sql)
+        c.execute("INSERT INTO migrations VALUES(?)",(version,))
+    c.execute("INSERT INTO images(path,width,height) VALUES('a.png',10,10)"); c.execute("INSERT INTO images(path,width,height) VALUES('b.png',10,10)")
+    c.execute("INSERT INTO labels VALUES('cat','#fff')")
+    c.execute("""INSERT INTO annotations VALUES('good',1,'{"id":"good","label":"cat","kind":"box","geometry":[0,0,0.5,0.5]}')""")
+    c.execute("INSERT INTO annotations VALUES('bad',2,'{not json')"); c.commit(); c.close()
+    p=Project(tmp_path,create=False)
+    assert [tuple(r) for r in p.conn.execute("SELECT id,label,kind FROM annotations ORDER BY id DESC")]==[("good","cat","box"),("bad",None,None)]
+    assert p.load_annotations(1)[0].label=="cat"
+    p.close()
+
+def test_draft_follows_the_revision_the_editor_names_but_never_an_implied_one(tmp_path):
+    p=Project(tmp_path); p.add_label("cat"); image=p.add_image(tmp_path/"a.png",10,10)
+    a=Annotation("cat","box",[0,0,.5,.5]); b=Annotation("cat","box",[.2,.2,.6,.6])
+    first=p.save_annotations(image,[a])
+    p.save_draft(image,[a,b],False,first)
+    second=p.save_annotations(image,[a],expected_revision=first,clear_draft=False)  # a reviewer saved through the host
+    p.save_draft(image,[a,b])  # no revision named: the draft is still based on the old one
+    assert p.load_document(image)[3]==first
+    p.save_draft(image,[a,b],False,second)  # the owner chose to keep their version and went on editing
+    assert p.load_document(image)[3]==second
+    p.save_annotations(image,[a,b],expected_revision=second)
+    assert len(p.load_annotations(image))==2
+    p.close()

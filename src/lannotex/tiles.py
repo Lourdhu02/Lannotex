@@ -107,6 +107,8 @@ class Pyramid:
         """Stitch one whole level into a single image, for use as an instant preview."""
         if not self.has_level(level):
             return None
+        # Before reading, so a prune() running in the background sees this pyramid is in use.
+        _touch(self.folder)
         width, height = self.level_size(level)
         cols, rows = self.grid(level)
         canvas = QImage(width, height, QImage.Format_ARGB32_Premultiplied)
@@ -124,7 +126,6 @@ class Pyramid:
                         return None
         finally:
             painter.end()
-        _touch(self.folder)
         return canvas
 
     def invalidate(self, level: int, tile: Path | None = None) -> None:
@@ -265,9 +266,14 @@ def prune(root: Path, budget: int = DISK_BUDGET) -> int:
         except OSError:
             continue
         total += size
-    for _, size, folder in sorted(folders):
+    for seen, size, folder in sorted(folders):
         if total <= budget:
             break
+        try:
+            if folder.stat().st_mtime != seen:
+                continue  # opened or built while we were measuring: it is in use, leave it
+        except OSError:
+            continue
         shutil.rmtree(folder, ignore_errors=True)
         total -= size
     return total

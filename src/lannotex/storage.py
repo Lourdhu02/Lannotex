@@ -31,7 +31,9 @@ MIGRATIONS = [
     # Label and kind were only readable by parsing every annotation's JSON in Python.
     ["ALTER TABLE annotations ADD COLUMN label TEXT",
      "ALTER TABLE annotations ADD COLUMN kind TEXT",
-     "UPDATE annotations SET label=json_extract(data,'$.label'), kind=json_extract(data,'$.kind')",
+     # json_valid: one damaged row must not make the whole project impossible to open. For
+     # every readable row the result is the same as without the guard.
+     "UPDATE annotations SET label=json_extract(data,'$.label'), kind=json_extract(data,'$.kind') WHERE json_valid(data)",
      "CREATE INDEX IF NOT EXISTS annotations_label ON annotations(label)",
      "ALTER TABLE drafts ADD COLUMN history TEXT"]
 ]
@@ -226,6 +228,10 @@ class Project:
         # Drafts are written while the user edits; WAL still recovers them after a crash at
         # NORMAL, while FULL fsyncs the whole database on every single edit.
         self.conn.execute('PRAGMA synchronous=NORMAL')
+        # A revision the caller names is the one the document is now based on (after choosing
+        # "keep mine" in a conflict, say), so it replaces the stored one. An implied revision
+        # must never refresh an existing draft: that would hide a real conflict.
+        explicit = base_revision
         try:
             with self.conn:
                 if base_revision is None:
@@ -234,11 +240,11 @@ class Project:
                     base_revision=current[0]
                 self.conn.execute('INSERT INTO drafts(image_id,data,negative,base_revision,history) VALUES(?,?,?,?,?) '
                                   'ON CONFLICT(image_id) DO UPDATE SET data=excluded.data,negative=excluded.negative,'
-                                  'history=excluded.history',
+                                  'history=excluded.history,base_revision=COALESCE(?,drafts.base_revision)',
                                   (image_id, '[' + ','.join(annotation_json(a) for a in annotations) + ']',
                                    int(negative), base_revision,
                                    history if isinstance(history, str) or history is None
-                                   else json.dumps(history, separators=(',', ':'))))
+                                   else json.dumps(history, separators=(',', ':')), explicit))
         finally:
             self.conn.execute('PRAGMA synchronous=FULL')
 
