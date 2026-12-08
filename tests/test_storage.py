@@ -125,7 +125,9 @@ def test_backup_is_a_single_file_and_ignores_a_stale_wal(tmp_path):
     import sqlite3
     source=tmp_path/"src"; backup=tmp_path/"b.sqlite3"
     p=Project(source); p.add_label("v1"); p.backup(backup)
-    assert sqlite3.connect(backup).execute("PRAGMA journal_mode").fetchone()[0]=="delete"
+    check=sqlite3.connect(backup)  # closed explicitly: Windows cannot replace a file that is still open
+    try: assert check.execute("PRAGMA journal_mode").fetchone()[0]=="delete"
+    finally: check.close()
     (tmp_path/"b.sqlite3-wal").write_bytes(b"stale"); (tmp_path/"b.sqlite3-shm").write_bytes(b"stale")
     p.add_label("v2"); p.backup(backup); p.close()
     assert not (tmp_path/"b.sqlite3-wal").exists()
