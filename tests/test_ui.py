@@ -420,6 +420,34 @@ def test_conflict_without_a_team_offers_a_way_out(window,qt,tmp_path,monkeypatch
     other.close()
 
 
+def test_autosave_conflict_opens_the_real_version_dialog(window,qt,tmp_path,monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    w=window; root=many(tmp_path,2); open_ready(w,qt,root)
+    other=Project(root,create=False)
+    other.save_annotations(w.current['id'],[Annotation('dog','box',[0,0,.5,.5])])
+    shown=[]
+    def answer(box):
+        shown.append([b.text() for b in box.buttons()]); next(b for b in box.buttons() if b.text()=='Keep my version').click()
+    monkeypatch.setattr(QMessageBox,'exec',answer)
+    w.commit([Annotation('cat','box',[.1,.1,.4,.5])]); w.autosave()
+    assert len(shown)==1 and 'Use the saved version' in shown[0]
+    assert not w.dirty and [a.label for a in other.load_annotations(w.current['id'])]==['cat']
+    other.close()
+
+
+def test_team_dialog_lists_saves_the_host_refused(window,qt,tmp_path,monkeypatch):
+    from PySide6.QtWidgets import QDialog, QListWidget
+    w=window; root=many(tmp_path,2); open_ready(w,qt,root)
+    w.project.set_setting('team_remote','http://127.0.0.1:1')
+    w.project.set_setting('team_rejected',{str(w.current['id']):{'fingerprint':'x','message':'Too many points'},'99999':{'message':'gone'}})
+    seen=[]
+    def capture(dialog):
+        lists=dialog.findChildren(QListWidget); seen.extend(lists[0].item(i).text() for i in range(lists[0].count()))
+    monkeypatch.setattr(QDialog,'exec',capture)
+    w.team_client_dialog()
+    assert seen==['image-0.png — refused by the host: Too many points']
+
+
 def test_failed_save_still_writes_the_recovery_draft(window,qt,tmp_path,monkeypatch):
     w=window; open_ready(w,qt,many(tmp_path,1))
     w.commit([Annotation('cat','box',[.1,.1,.4,.5])])
