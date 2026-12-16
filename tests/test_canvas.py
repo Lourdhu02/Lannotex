@@ -1,11 +1,13 @@
 """The canvas on its own: gestures, modes and view state, driven with real Qt events."""
 import os
+
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QImage, QKeyEvent, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
+
 from lannotex.canvas import Canvas
 from lannotex.domain import Annotation
 

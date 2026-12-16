@@ -8,8 +8,9 @@ import math
 import threading
 import uuid
 from collections import OrderedDict
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Sequence
+from typing import Any
 
 KINDS = ("box", "polygon", "classification")
 MAX_POLYGON_VERTICES = 1000
@@ -27,11 +28,11 @@ class Annotation:
     def to_dict(self) -> dict:
         return {"label": self.label, "kind": self.kind, "geometry": copy_geometry(self.geometry), "id": self.id}
 
-    def copy(self) -> "Annotation":
+    def copy(self) -> Annotation:
         return Annotation(self.label, self.kind, copy_geometry(self.geometry), self.id)
 
     @classmethod
-    def from_dict(cls, data: dict) -> "Annotation":
+    def from_dict(cls, data: dict) -> Annotation:
         return cls(data["label"], data["kind"], copy_geometry(data.get("geometry") or []), data["id"])
 
 
@@ -58,7 +59,7 @@ def box_valid(box: Any) -> bool:
 
 
 def polygon_area(points: Sequence[Sequence[float]]) -> float:
-    pairs = zip(points, list(points[1:]) + list(points[:1]))
+    pairs = zip(points, list(points[1:]) + list(points[:1]), strict=True)
     return abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in pairs)) / 2
 
 
@@ -317,7 +318,7 @@ class Edit:
         }
 
     @classmethod
-    def from_dict(cls, data: dict) -> "Edit":
+    def from_dict(cls, data: dict) -> Edit:
         return cls(
             added=[Annotation.from_dict(a) for a in data.get("added", ())],
             removed=[Annotation.from_dict(a) for a in data.get("removed", ())],

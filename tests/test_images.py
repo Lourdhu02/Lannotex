@@ -1,11 +1,14 @@
 """Decoding, sizes and thumbnails: what the app records about a file must match what it shows."""
 import os
+
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
 import threading
 import time
+
 import pytest
 from PIL import Image
 from PySide6.QtWidgets import QApplication
+
 from lannotex import workers
 from lannotex.storage import Project
 from lannotex.thumbnails import Thumbnails, make_thumbnail, prune, thumbnail_file
@@ -45,7 +48,8 @@ def test_import_records_the_displayed_size_of_a_rotated_tiff(tmp_path,qt):
 
 def test_pixel_limit_is_raised_and_oversize_is_explained(tmp_path,qt,monkeypatch):
     assert Image.MAX_IMAGE_PIXELS==workers.MAX_PIXELS>=2_000_000_000
-    import lannotex.tiles, lannotex.thumbnails  # noqa: F401  both rely on workers having set it
+    import lannotex.thumbnails
+    import lannotex.tiles  # noqa: F401  both rely on workers having set it
     assert Image.MAX_IMAGE_PIXELS==workers.MAX_PIXELS
     path=tmp_path/'big.png'; Image.new('L',(400,300)).save(path)
     monkeypatch.setattr(Image,'MAX_IMAGE_PIXELS',1000)       # stand-in for a file beyond the real limit
@@ -133,6 +137,7 @@ def test_thumbnail_prune_survives_a_vanishing_file(tmp_path,monkeypatch):
 
 def test_rotated_tiff_sizes_are_repaired_once_and_reimport_refreshes_a_replaced_file(tmp_path):
     from PIL import Image
+
     from lannotex.storage import Project
     from lannotex.workers import repair_tiff_sizes, stored_size
     picture = tmp_path / "scan.tif"

@@ -1,18 +1,21 @@
 """Local editable exports. No company approval or release status is implied."""
 from __future__ import annotations
+
 import csv
+import hashlib
 import json
+import math
 import os
 import re
-from pathlib import Path
 import shutil
 import tempfile
 import uuid
 from collections import Counter
-import hashlib
-import math
+from pathlib import Path
 from xml.etree import ElementTree
+
 from PIL import Image
+
 from . import __version__
 from .domain import Annotation, polygon_area, validate, validate_all
 from .storage import Project, atomic_text
@@ -174,7 +177,7 @@ def split_for(image_id, seed, ratios=DEFAULT_RATIOS):
     digest = hashlib.sha1(f'{seed}:{image_id}'.encode()).digest()
     point = int.from_bytes(digest[:8], 'big') / float(1 << 64)
     edge = 0.
-    for name, share in zip(SPLITS, ratios):
+    for name, share in zip(SPLITS, ratios, strict=False):
         edge += share
         if point < edge: return name
     return SPLITS[0]
@@ -248,7 +251,7 @@ def voc_xml(file_name, width, height, annotations, folder='JPEGImages', depth=3)
         add(item, 'name', a.label); add(item, 'pose', 'Unspecified')
         add(item, 'truncated', 0); add(item, 'difficult', 0)
         box = add(item, 'bndbox')
-        for tag, value in zip(('xmin', 'ymin', 'xmax', 'ymax'), voc_bounds(a, width, height)): add(box, tag, value)
+        for tag, value in zip(('xmin', 'ymin', 'xmax', 'ymax'), voc_bounds(a, width, height), strict=True): add(box, tag, value)
     ElementTree.indent(root, space='  ')
     return ElementTree.tostring(root, encoding='unicode')+'\n'
 

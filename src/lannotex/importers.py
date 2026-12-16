@@ -316,7 +316,7 @@ def read_coco(source: Path, skipped: Counter, adjusted: Counter | None = None, n
                         skipped["COCO annotations that are malformed"] += 1
                 if entries and not annotations:
                     skipped[UNANNOTATED] += 1
-                yield str(path), int(width), int(height), annotations, not entries
+                yield str(path), int(width), int(height), annotations, not entries  # type: ignore[arg-type]  # guarded above: either _positive or replaced by image_size
             except Exception as error:
                 note(f"{file.name}: {image.get('file_name') if isinstance(image, dict) else image}", error)
 
@@ -456,7 +456,7 @@ def parse_class_names(text: str) -> dict[int, str]:
         items = [item for item in _split(inner, ",") if item.strip()]
         if rest[0] == "[":
             return {i: _scalar(item) for i, item in enumerate(items)}
-        names = {}
+        names: dict[int, str] = {}
         for item in items:
             pair = _split(item, ":", 1)
             try:
@@ -466,7 +466,7 @@ def parse_class_names(text: str) -> dict[int, str]:
         return names
     if rest:
         return {}
-    names: dict[int, str] = {}
+    names = {}
     listed: list[str] = []
     for raw in lines[start + 1 :]:
         line = _strip_comment(raw).rstrip()
@@ -496,7 +496,7 @@ def parse_names(text: str) -> list[str]:
 def _images_in(folder: Path, cache: dict) -> dict:
     """Image files of one folder, keyed by name without the image suffix."""
     if folder not in cache:
-        found = {}
+        found: dict[str, Path] = {}
         try:
             for path in sorted(folder.iterdir()):
                 if path.suffix.lower() in IMAGE_SUFFIXES and path.is_file():
@@ -646,7 +646,7 @@ def read_voc(source: Path, skipped: Counter, adjusted: Counter | None = None, no
                 continue
             try:
                 size = root.find("size")
-                width, height = int(float(size.findtext("width", "0"))), int(float(size.findtext("height", "0")))
+                width, height = int(float(size.findtext("width", "0"))), int(float(size.findtext("height", "0")))  # type: ignore[union-attr]  # a missing <size> raises AttributeError, caught below
             except (AttributeError, ValueError, OverflowError):
                 width = height = 0
             if width <= 0 or height <= 0:
@@ -769,7 +769,7 @@ def _check_source(detected: str, source: Path) -> None:
 def _fresh_ids(project, image_id, annotations: list) -> list:
     """Annotation ids are unique across a project. A copied label file (an augmented image, a
     duplicated dataset) carries ids that are already taken; those shapes get new ids."""
-    taken = set()
+    taken: set[str] = set()
     ids = [a.id for a in annotations if isinstance(a.id, str)]
     for start in range(0, len(ids), 500):
         chunk = ids[start : start + 500]

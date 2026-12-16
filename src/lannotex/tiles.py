@@ -33,7 +33,7 @@ def cache_dir() -> Path:
     base = (
         Path(override)
         if override
-        else Path(QStandardPaths.writableLocation(QStandardPaths.GenericCacheLocation)) / "Lannotex"
+        else Path(QStandardPaths.writableLocation(QStandardPaths.GenericCacheLocation)) / "Lannotex"  # type: ignore[attr-defined]  # PySide6 stubs omit the top-level enum alias
     )
     return base / "pyramids"
 
@@ -111,7 +111,7 @@ class Pyramid:
         _touch(self.folder)
         width, height = self.level_size(level)
         cols, rows = self.grid(level)
-        canvas = QImage(width, height, QImage.Format_ARGB32_Premultiplied)
+        canvas = QImage(width, height, QImage.Format_ARGB32_Premultiplied)  # type: ignore[attr-defined]  # PySide6 stubs omit the top-level enum alias
         canvas.fill(0)
         painter = QPainter(canvas)
         try:
@@ -197,7 +197,7 @@ class Pyramid:
                 return {"levels": self.levels, "tiles": 0, "cancelled": True}
             # Rotate and convert only when the file actually needs it: at this size every
             # needless copy of the decoded image costs gigabytes.
-            image = source
+            image: Image.Image = source
             if source.getexif().get(274, 1) in (2, 3, 4, 5, 6, 7, 8):
                 image = ImageOps.exif_transpose(source)
             if image.mode != "RGB":

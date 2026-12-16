@@ -2,9 +2,9 @@
 
 import json
 import os
+import sqlite3
 import subprocess
 import sys
-import sqlite3
 import textwrap
 
 from PIL import Image

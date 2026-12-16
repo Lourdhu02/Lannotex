@@ -1,15 +1,14 @@
 """Exporter primitives and headless project export."""
 import json
-from pathlib import Path
 import threading
+from pathlib import Path
 from xml.etree import ElementTree
 
 from PIL import Image
 
 from lannotex import __version__
 from lannotex.domain import Annotation
-from lannotex.exporters import (EXPORT_FORMATS, coco_record, export_project, labelme_data, parse_labelme,
-                                yolo_line)
+from lannotex.exporters import EXPORT_FORMATS, coco_record, export_project, labelme_data, parse_labelme, yolo_line
 from lannotex.storage import Project
 
 
@@ -395,6 +394,7 @@ def test_one_unwritable_image_does_not_cost_the_rest(tmp_path, monkeypatch):
 
 def test_a_failed_export_leaves_no_partial_folder(tmp_path, monkeypatch):
     import pytest
+
     from lannotex import exporters
     root, _ = detection_project(tmp_path, count=2)
 

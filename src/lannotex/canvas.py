@@ -1,13 +1,14 @@
 """Native canvas. Geometry lives in the document, never in disposable graphics items."""
-from copy import deepcopy
 import math
+from copy import deepcopy
+
 from PIL import Image
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSizeF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
+
 from .domain import Annotation, validate, validate_cached
 from .tiles import TILE, TileCache
-
 
 CACHE_LIMIT = 8192
 MAX_PIXEL_SCALE = 64
@@ -479,7 +480,7 @@ class Canvas(QWidget):
     def _nearest_edge(self, a, pos):
         """(distance in px, edge index, normalized point on that edge) for a polygon."""
         best = (math.inf, 0, None)
-        for i, (p,q) in enumerate(zip(a.geometry,a.geometry[1:]+a.geometry[:1])):
+        for i, (p,q) in enumerate(zip(a.geometry,a.geometry[1:]+a.geometry[:1],strict=True)):
             u,v = self.screen(p),self.screen(q)
             dx,dy = v.x()-u.x(),v.y()-u.y()
             t = max(0,min(1,((pos.x()-u.x())*dx+(pos.y()-u.y())*dy)/max(1e-8,dx*dx+dy*dy)))

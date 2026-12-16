@@ -1,6 +1,8 @@
+import pytest
+
 from lannotex.domain import Annotation
 from lannotex.storage import Project
-import pytest
+
 
 def test_persists_annotations(tmp_path):
     p=Project(tmp_path);p.add_label("cat"); image=p.add_image("images/a.png",100,50)
@@ -161,6 +163,7 @@ def test_damaged_draft_history_does_not_block_loading(tmp_path):
 
 def test_one_damaged_row_does_not_block_upgrading_an_old_project(tmp_path):
     import sqlite3
+
     from lannotex.storage import MIGRATIONS
     c=sqlite3.connect(tmp_path/"project.sqlite3"); c.execute("CREATE TABLE migrations(version INTEGER PRIMARY KEY)")
     for version,statements in enumerate(MIGRATIONS[:5],1):

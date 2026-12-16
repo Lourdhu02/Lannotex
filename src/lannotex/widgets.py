@@ -23,10 +23,10 @@ class Section(QWidget):
         self.header.setCheckable(True)
         self.header.setChecked(True)
         self.header.setText(title)
-        self.header.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        self.header.setArrowType(Qt.DownArrow)
+        self.header.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)  # type: ignore[attr-defined]  # PySide6 stubs omit the top-level enum alias
+        self.header.setArrowType(Qt.DownArrow)  # type: ignore[attr-defined]
         self.header.setSizePolicy(self.header.sizePolicy().horizontalPolicy(), self.header.sizePolicy().verticalPolicy())
-        self.header.setCursor(Qt.PointingHandCursor)
+        self.header.setCursor(Qt.PointingHandCursor)  # type: ignore[attr-defined]
         self.header.toggled.connect(self._toggled)
         layout.addWidget(self.header)
         self.body = QFrame()
@@ -37,7 +37,7 @@ class Section(QWidget):
         layout.addWidget(self.body)
 
     def _toggled(self, open_: bool) -> None:
-        self.header.setArrowType(Qt.DownArrow if open_ else Qt.RightArrow)
+        self.header.setArrowType(Qt.DownArrow if open_ else Qt.RightArrow)  # type: ignore[attr-defined]
         self.body.setVisible(open_)
 
     def add(self, item) -> None:
@@ -67,4 +67,4 @@ def fit_list(view: QListWidget, visible_rows: int = 8, minimum_rows: int = 1) ->
     frame = 2 * view.frameWidth() + 2
     view.setFixedHeight(rows * row + frame)
     crowded = count > visible_rows
-    view.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded if crowded else Qt.ScrollBarAlwaysOff)
+    view.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded if crowded else Qt.ScrollBarAlwaysOff)  # type: ignore[attr-defined]

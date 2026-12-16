@@ -64,6 +64,10 @@ jobs:
     needs: build
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
       - name: Extract release notes from CHANGELOG.md
@@ -80,6 +84,12 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            artifacts/Lannotex-*.zip
+            artifacts/Lannotex-*.tar.gz
       - name: Attach artifacts to release
         uses: softprops/action-gh-release@v2
         with:

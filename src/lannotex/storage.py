@@ -1,11 +1,13 @@
 """Versioned SQLite projects. Every worker owns its connection."""
 from __future__ import annotations
+
 import json
 import os
-from pathlib import Path
 import re
 import sqlite3
 import tempfile
+from pathlib import Path
+
 from .domain import Annotation, annotation_json, validate_all
 
 # Migration 1 matches the shipped prototype; changes are appended.

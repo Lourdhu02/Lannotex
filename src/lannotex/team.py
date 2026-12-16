@@ -4,20 +4,22 @@ Desktop clients keep private local replicas and an outbox. HTTP work runs in job
 never the Qt UI thread. Plain HTTP is for trusted LAN/VPN; CLI supports TLS.
 """
 from __future__ import annotations
+
 import hashlib
-from http.client import HTTPException
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
-from pathlib import Path
 import secrets
 import ssl
 import tempfile
 import threading
+import uuid
+from http.client import HTTPException
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlparse
 from urllib.request import Request, urlopen
-import uuid
+
 from . import __version__
 from .domain import Annotation, validate_all
 from .storage import ConflictError, Project

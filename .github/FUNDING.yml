@@ -1,0 +1,7 @@
+# Shows a "Sponsor" button on the repository.
+# The GitHub entry only appears once GitHub Sponsors is enabled for the account
+# (https://github.com/sponsors). Uncomment and fill the others as you set them up.
+github: [Lourdhu02]
+# ko_fi: your_handle
+# buy_me_a_coffee: your_handle
+# custom: ["https://www.paypal.me/your_handle"]
