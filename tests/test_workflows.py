@@ -1,8 +1,10 @@
 import json
 import threading
 from pathlib import Path
-from PIL import Image
+
 import pytest
+from PIL import Image
+
 from lannotex.domain import Annotation
 from lannotex.exporters import export_project
 from lannotex.importers import import_annotations
@@ -58,7 +60,7 @@ def test_failed_transaction_preserves_previous_annotations(tmp_path):
     p=Project(tmp_path); p.add_label('cat'); first=p.add_image(tmp_path/'one.png',10,10); second=p.add_image(tmp_path/'two.png',10,10)
     a=Annotation('cat','box',[0,0,1,1]); b=Annotation('cat','classification')
     p.save_annotations(first,[a]); p.save_annotations(second,[b])
-    with pytest.raises(Exception): p.save_annotations(first,[b])  # ID belongs to another image.
+    with pytest.raises(Exception): p.save_annotations(first,[b])  # noqa: B017  ID belongs to another image, so the save must be rejected
     assert p.load_annotations(first)[0].id==a.id
     p.close()
 

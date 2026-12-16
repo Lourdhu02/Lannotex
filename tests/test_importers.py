@@ -91,7 +91,7 @@ def test_coco_round_trip(tmp_path):
             kinds = sorted(a.kind for a in project.load_annotations(row["id"]))
             assert kinds == ["box", "polygon"]
             box = next(a for a in project.load_annotations(row["id"]) if a.kind == "box")
-            assert all(abs(got - want) < 0.01 for got, want in zip(box.geometry, BOX))
+            assert all(abs(got - want) < 0.01 for got, want in zip(box.geometry, BOX, strict=True))
     finally:
         project.close()
 
@@ -114,7 +114,7 @@ def test_yolo_round_trip_with_split(tmp_path):
         for row in project.images():
             shapes = project.load_annotations(row["id"])
             assert len(shapes) == 1 and shapes[0].label == "dog"
-            assert all(abs(got - want) < 0.01 for got, want in zip(shapes[0].geometry, BOX))
+            assert all(abs(got - want) < 0.01 for got, want in zip(shapes[0].geometry, BOX, strict=True))
     finally:
         project.close()
 
@@ -150,7 +150,7 @@ def test_voc_round_trip(tmp_path):
         assert sorted(a.label for a in shapes) == ["cat", "dog"], "the polygon arrives as its box"
         assert all(a.kind == "box" for a in shapes)
         box = next(a for a in shapes if a.label == "dog")
-        assert all(abs(got - want) < 0.02 for got, want in zip(box.geometry, BOX))
+        assert all(abs(got - want) < 0.02 for got, want in zip(box.geometry, BOX, strict=True))
     finally:
         project.close()
 

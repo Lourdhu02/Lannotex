@@ -1,13 +1,15 @@
 """Background thumbnails with a disk cache outside the project folder."""
-from collections import OrderedDict
 import hashlib
 import itertools
 import os
-from pathlib import Path
 import tempfile
+from collections import OrderedDict
+from pathlib import Path
+
 from PIL import Image, ImageOps
 from PySide6.QtCore import QObject, QStandardPaths, QThreadPool, Signal, Slot
 from PySide6.QtGui import QIcon, QPixmap
+
 from .workers import Job, to_qimage, to_rgb
 
 EDGE = 128

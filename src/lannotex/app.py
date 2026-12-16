@@ -1,34 +1,70 @@
 """Lannotex Desktop: local project orchestration and native Qt workspace."""
 from __future__ import annotations
-from copy import deepcopy
+
 import json
 import os
-from pathlib import Path
 import sys
 import uuid
+from copy import deepcopy
+from pathlib import Path
+
 from PySide6.QtCore import QEvent, QModelIndex, QSettings, QSignalBlocker, QSize, Qt, QThreadPool, QTimer, Slot
 from PySide6.QtGui import QAction, QColor, QKeySequence
-from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QCheckBox, QComboBox, QTabWidget,
-    QDialog, QDialogButtonBox, QDockWidget, QDoubleSpinBox, QFileDialog, QSlider, QFrame, QGridLayout,
-    QHBoxLayout, QInputDialog, QKeySequenceEdit, QLabel, QLineEdit, QListView, QListWidget,
-    QListWidgetItem, QMainWindow, QMessageBox, QProgressBar, QPushButton, QScrollArea,
-    QMenu, QStackedWidget, QTableWidget, QTableWidgetItem, QTextEdit, QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (
+    QAbstractSpinBox,
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QDockWidget,
+    QDoubleSpinBox,
+    QFileDialog,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QInputDialog,
+    QKeySequenceEdit,
+    QLabel,
+    QLineEdit,
+    QListView,
+    QListWidget,
+    QListWidgetItem,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QScrollArea,
+    QSlider,
+    QStackedWidget,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
+    QTextEdit,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
+
 from . import __version__
 from .canvas import Canvas
 from .domain import Annotation, Document, validate_all
 from .exporters import EXPORT_FORMATS, analyze, export_project
+from .home import PIPELINES, CreateProjectDialog, Home, label_lines
+from .icons import icon, logo
 from .importers import import_annotations
 from .models import ImageListModel
 from .palette import CommandPalette, menu_commands
-from .thumbnails import Thumbnails
-from .widgets import Section, fit_list
-from .tiles import Pyramid, cache_dir as tile_cache_dir, prune as prune_tiles
-from .icons import icon, logo
 from .storage import ConflictError, Project, atomic_text
+from .team import TeamClient, TeamServer, add_member, resolve_conflict, sync_replica
 from .theme import apply_theme
+from .thumbnails import Thumbnails
+from .tiles import Pyramid
+from .tiles import cache_dir as tile_cache_dir
+from .tiles import prune as prune_tiles
+from .widgets import Section, fit_list
 from .workers import FORMATS, ImageLoader, Job, import_images, repair_tiff_sizes, stored_size
-from .home import Home, CreateProjectDialog, PIPELINES, label_lines
-from .team import TeamClient, TeamServer, add_member, sync_replica, resolve_conflict
 
 COLORS = ['#37b8a5','#70a8f5','#d5a85a','#bf8bef','#ed8ca4','#74c9db','#9fbd68']
 DRAFT_DEBOUNCE_MS = 250
@@ -812,7 +848,7 @@ class Main(QMainWindow):
             for i in range(self.annotation_list.count()):
                 if self.annotation_list.item(i).data(Qt.UserRole)==ident: self.annotation_list.setCurrentRow(i)
             if a.kind=='box':
-                for box,value in zip(self.coordinates,a.geometry): box.setValue(value*100)
+                for box,value in zip(self.coordinates,a.geometry,strict=False): box.setValue(value*100)
         else: self.selection_info.setText('Select an object to edit it.')
         self.geometry_widget.setVisible(a is not None and a.kind=='box')
         self.guard=False; self.refresh_controls()
@@ -1060,7 +1096,7 @@ class Main(QMainWindow):
 
     def adjustments_changed(self,*_):
         values={key:slider.value() for key,(slider,_,_) in self.adjust_sliders.items()}
-        for key,(slider,text,_) in self.adjust_sliders.items():
+        for key,(_slider,text,_) in self.adjust_sliders.items():
             text.setText(f"{values[key]/100:.2f}" if key=='gamma' else f"{values[key]:+d}")
         self.canvas.set_adjustments(values['brightness'],values['contrast'],values['gamma']/100)
 

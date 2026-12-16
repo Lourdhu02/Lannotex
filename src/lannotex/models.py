@@ -1,6 +1,7 @@
 from collections import OrderedDict
 from pathlib import Path
-from PySide6.QtCore import QAbstractListModel, QModelIndex, Qt, QSize
+
+from PySide6.QtCore import QAbstractListModel, QModelIndex, QSize, Qt
 from PySide6.QtGui import QColor
 
 

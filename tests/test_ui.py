@@ -1,16 +1,19 @@
 """Real Qt interactions. All images and settings are isolated test fixtures."""
 import os
 import tempfile
+
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
 os.environ.setdefault('LANNOTEX_CACHE_DIR',tempfile.mkdtemp(prefix='lannotex-cache-'))
-from pathlib import Path
 import time
+from pathlib import Path
+
 import pytest
 from PIL import Image
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
+
 from lannotex.app import Main
 from lannotex.domain import Annotation
 from lannotex.storage import Project
@@ -228,7 +231,7 @@ def test_thumbnail_cache_key_and_prune(tmp_path):
     first=thumbnail_file(folder,image); assert first.is_file()
     assert make_thumbnail(folder,image).width()==128  # served from disk
     os.utime(image,ns=(1_000_000_000,1_000_000_000)); assert thumbnail_file(folder,image)!=first
-    with pytest.raises(Exception): make_thumbnail(folder,tmp_path/'missing.png')
+    with pytest.raises(Exception): make_thumbnail(folder,tmp_path/'missing.png')  # noqa: B017  the point is only that a missing image makes it fail
     assert prune(folder,budget=0)==0 and not list(folder.glob('*/*.jpg'))
 
 
@@ -276,6 +279,7 @@ def test_draft_writes_are_debounced(window,qt,tmp_path):
 
 def test_closing_cancels_work_and_accepts_the_first_time(window,qt,tmp_path):
     import threading
+
     from PySide6.QtGui import QCloseEvent
     w=window; open_ready(w,qt,project(tmp_path)); w.timer.stop()
 
@@ -308,8 +312,9 @@ def test_preview_decode_is_capped(tmp_path):
 
 
 def test_team_client_download_edit_save_sync(window,qt,tmp_path):
-    from lannotex.team import TeamServer, TeamClient, add_member, sync_replica
     import threading
+
+    from lannotex.team import TeamClient, TeamServer, add_member, sync_replica
     root=project(tmp_path,('classification',)); access=add_member(root,'Test reviewer')
     server=TeamServer(root,port=0).start()
     try:
@@ -391,6 +396,7 @@ def test_every_pipeline_can_manage_classes_and_mark_no_targets(window,qt,tmp_pat
 
 def test_import_behind_the_open_image_reloads_it(window,qt,tmp_path):
     import json
+
     from lannotex.importers import import_annotations
     w=window; root=many(tmp_path,2); open_ready(w,qt,root)
     source=tmp_path/'labels'; source.mkdir()

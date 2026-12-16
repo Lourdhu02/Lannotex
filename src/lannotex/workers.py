@@ -1,12 +1,14 @@
 """Cancellable I/O jobs and serial, bounded background image decoding."""
-from collections import OrderedDict
 import os
-from pathlib import Path
 import threading
 import time
+from collections import OrderedDict
+from pathlib import Path
+
 from PIL import Image, ImageOps
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot
 from PySide6.QtGui import QImage
+
 from .storage import Project
 
 FORMATS = {'.jpg', '.jpeg', '.png', '.webp', '.tif', '.tiff', '.bmp'}

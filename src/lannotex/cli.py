@@ -5,14 +5,14 @@ Running bare ``lannotex`` launches the desktop application. Subcommands
 do not import Qt.
 """
 from __future__ import annotations
+
 import argparse
 import json
 import sys
-from pathlib import Path
 import threading
+from pathlib import Path
 
 from . import __version__
-
 from .exporters import EXPORT_FORMATS  # no Qt; safe to import for the headless commands
 
 
@@ -133,6 +133,7 @@ def main(argv=None):
         return 0
     if args.command == 'new':
         import sqlite3
+
         from .storage import Project
         if (Path(args.folder) / 'project.sqlite3').exists():
             return _fail(f'A project already exists at {Path(args.folder).resolve()}')

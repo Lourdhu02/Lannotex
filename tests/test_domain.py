@@ -1,6 +1,7 @@
 from lannotex.domain import Annotation, Document, box_valid, polygon_self_intersects, validate, validate_all
 from lannotex.exporters import yolo_line
 
+
 def test_box_validation_and_yolo():
     ann=Annotation("cat","box",[.1,.2,.5,.6])
     assert box_valid(ann.geometry)
@@ -56,6 +57,7 @@ def test_malformed_annotations_are_reported_not_raised():
 
 def test_duplicate_id_in_a_change_is_refused():
     import pytest
+
     from lannotex.domain import Document
     first = Annotation("cat", "box", [0, 0, .5, .5], "same")
     document = Document([first])
@@ -74,6 +76,7 @@ def test_unreadable_history_is_ignored():
 
 def test_caches_survive_concurrent_label_sets():
     import threading
+
     from lannotex.domain import validate_all as check
     shapes = [Annotation("cat", "box", [0, 0, .5, .5]) for _ in range(50)]
     failures = []

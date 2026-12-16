@@ -1,14 +1,16 @@
-from concurrent.futures import ThreadPoolExecutor
 import json
 import socket
 import ssl
 import subprocess
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+
 import pytest
 from PIL import Image
+
 from lannotex import team as team_module
 from lannotex.domain import Annotation
 from lannotex.storage import ConflictError, Project
