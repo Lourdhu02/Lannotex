@@ -1,7 +1,7 @@
 """Lannotex command-line interface.
 
 Running bare ``lannotex`` launches the desktop application. Subcommands
-(``export``, ``analyze``, ``new``) run headlessly for automation and CI and
+(``export``, ``analyze``, ``validate``, ``new``) run headlessly for automation and CI and
 do not import Qt.
 """
 from __future__ import annotations
@@ -59,6 +59,10 @@ def build_parser():
 
     ana = sub.add_parser('analyze', help='validate a project and print a health report as JSON')
     ana.add_argument('project', help='project folder that contains project.sqlite3')
+
+    val = sub.add_parser('validate', help='check project health and fail if issues block validation')
+    val.add_argument('project', help='project folder that contains project.sqlite3')
+    val.add_argument('--strict', action='store_true', help='fail on warnings as well as errors')
 
     proj = sub.add_parser('new', help='create a new empty project folder')
     proj.add_argument('folder', help='folder to initialize as a project')
@@ -123,14 +127,27 @@ def main(argv=None):
             print('\n'.join(result['errors']), file=sys.stderr)
         # Nothing arrived and something went wrong: a script must not read that as success.
         return 1 if result['errors'] and not result['added'] else 0
-    if args.command == 'analyze':
+    if args.command in ('analyze', 'validate'):
         from .exporters import analyze
+        validating = args.command == 'validate'
         try:
-            result = analyze(args.project, _cancel(), _progress)
+            result = analyze(args.project, _cancel(), _progress, validation=validating)
         except (OSError, ValueError) as error:
             return _fail(error)
         print(json.dumps(result, indent=2))
-        return 0
+        if not validating:
+            return 0
+        counts = result['validation']
+        warnings = counts['warnings']
+        failed = result['cancelled'] or counts['errors'] > 0 or (args.strict and bool(warnings))
+        status = 'cancelled' if result['cancelled'] else 'failed' if failed else 'passed'
+        print(f"Validation {status}: {counts['errors']} error(s), {sum(warnings.values())} warning(s).",
+              file=sys.stderr)
+        if counts['first_error']:
+            print(f"  error: {counts['first_error']!r}", file=sys.stderr)
+        for warning, count in sorted(warnings.items()):
+            print(f'  warning: {warning} ({count})', file=sys.stderr)
+        return int(failed)
     if args.command == 'new':
         import sqlite3
 

@@ -455,10 +455,20 @@ def export_project(root, destination, format_name, cancel, progress, split=False
         project.conn.rollback(); project.close()
 
 
-def analyze(root, cancel, progress):
+_VALIDATION_WARNINGS = frozenset({
+    OPEN_DRAFT,
+    'Box must have positive size inside the image',
+    'Polygon has duplicate vertices or zero area',
+    'Polygon edges intersect',
+})
+
+
+def analyze(root, cancel, progress, *, validation=False):
+    """Build the normal report, optionally counting every finding for CI validation."""
     project=Project(root,create=False)
     result={'total':0,'labeled':0,'unlabeled':0,'negative':0,'boxes':0,'polygons':0,'classes':0,'distribution':{},
             'problems':[],'problems_truncated':0,'cancelled':False}
+    errors, first_error, warnings = 0, None, Counter()
     try:
         labels=frozenset(r['name'] for r in project.labels())
         result['drafts']=project.conn.execute('SELECT COUNT(*) FROM drafts').fetchone()[0]
@@ -475,5 +485,22 @@ def analyze(root, cancel, progress):
             if problems:
                 if len(result['problems'])<200: result['problems'].append(f"{row['path']}: {'; '.join(problems)}")
                 else: result['problems_truncated']+=1
+            if validation:
+                for problem in problems:
+                    if problem in _VALIDATION_WARNINGS:
+                        warnings[problem] += 1
+                    else:
+                        errors += 1
+                        if first_error is None:
+                            first_error = f"{row['path']}: {problem}"
+        if validation:
+            if result['unlabeled']:
+                warnings['Unannotated images'] = result['unlabeled']
+            orphaned = project.conn.execute(
+                'SELECT COUNT(*) FROM drafts LEFT JOIN images ON drafts.image_id=images.id WHERE images.id IS NULL'
+            ).fetchone()[0]
+            if orphaned:
+                warnings['Orphaned recovery drafts'] = orphaned
+            result['validation'] = {'errors': errors, 'first_error': first_error, 'warnings': dict(warnings)}
         return result
     finally: project.close()

@@ -1,16 +1,20 @@
-"""Headless CLI: new / analyze / export / --version (no Qt import)."""
+"""Headless CLI: new / analyze / validate / export / --version (no Qt import)."""
 import json
+import sqlite3
+from contextlib import closing
 
 import pytest
+from PIL import Image
 
 from lannotex.cli import build_parser, main
+from lannotex.domain import Annotation
 from lannotex.storage import Project
 
 
 def test_parser_exposes_expected_commands():
     parser = build_parser()
     commands = sorted(parser._subparsers._group_actions[0].choices)
-    assert commands == ["analyze", "export", "gui", "host", "import", "invite", "new"]
+    assert commands == ["analyze", "export", "gui", "host", "import", "invite", "new", "validate"]
 
 
 def test_version_flag_exits_zero():
@@ -37,6 +41,91 @@ def test_analyze_reports_totals(tmp_path, capsys):
     report = json.loads(capsys.readouterr().out)
     assert report["total"] == 1
     assert report["unlabeled"] == 1
+
+
+def test_validate_strict_passes_clean_project_with_intentional_negative(tmp_path, capsys):
+    project = Project(tmp_path)
+    try:
+        image = tmp_path / "negative.png"
+        Image.new("RGB", (5, 5)).save(image)
+        ident = project.add_image(image, 5, 5)
+        project.save_annotations(ident, [], negative=True)
+    finally:
+        project.close()
+
+    assert main(["analyze", str(tmp_path)]) == 0
+    original = json.loads(capsys.readouterr().out)
+    assert main(["validate", str(tmp_path), "--strict"]) == 0
+    captured = capsys.readouterr()
+    report = json.loads(captured.out)
+    assert report.pop("validation") == {"errors": 0, "first_error": None, "warnings": {}}
+    assert report == original
+    assert report["negative"] == 1 and "Validation passed" in captured.err
+
+
+def test_validate_strict_promotes_unannotated_geometry_and_draft_warnings(tmp_path, capsys):
+    project = Project(tmp_path)
+    try:
+        project.add_label("cat")
+        for name in ("unannotated", "shapes", "recovery"):
+            path = tmp_path / f"{name}.png"
+            Image.new("RGB", (5, 5)).save(path)
+            ident = project.add_image(path, 5, 5)
+            if name == "shapes":
+                shapes = [
+                    Annotation("cat", "box", [0.1, 0.1, 0.1, 0.4]),
+                    Annotation("cat", "polygon", [[0.1, 0.1], [0.2, 0.2], [0.3, 0.3]]),
+                    Annotation("cat", "polygon", [[0.1, 0.1], [0.9, 0.8], [0.1, 0.9], [0.6, 0.1]]),
+                ]
+                # Simulate older stored geometry the normal save API now rejects.
+                with project.conn:
+                    project.conn.executemany(
+                        "INSERT INTO annotations(id,image_id,data,label,kind) VALUES(?,?,?,?,?)",
+                        [(a.id, ident, json.dumps(a.to_dict()), a.label, a.kind) for a in shapes],
+                    )
+                    project.conn.execute("UPDATE images SET status='done' WHERE id=?", (ident,))
+            if name == "recovery":
+                project.save_annotations(ident, [], negative=True)
+                project.save_draft(ident, [], negative=True)
+    finally:
+        project.close()
+
+    # A legacy database may contain a draft without a corresponding image.
+    with closing(sqlite3.connect(tmp_path / "project.sqlite3")) as db, db:
+        db.execute("INSERT INTO drafts(image_id,data) VALUES(9999,'[]')")
+
+    assert main(["validate", str(tmp_path)]) == 0
+    normal = capsys.readouterr()
+    assert main(["validate", str(tmp_path), "--strict"]) == 1
+    strict = capsys.readouterr()
+    expected = {
+        "Unannotated images": 1,
+        "Box must have positive size inside the image": 1,
+        "Polygon has duplicate vertices or zero area": 1,
+        "Polygon edges intersect": 1,
+        "Uncommitted recovery draft": 1,
+        "Orphaned recovery drafts": 1,
+    }
+    assert json.loads(normal.out) == json.loads(strict.out)
+    assert json.loads(strict.out)["validation"]["warnings"] == expected
+    assert "Validation failed" in strict.err
+    for warning in expected:
+        assert warning in strict.err
+
+
+def test_validate_fails_on_missing_image_even_without_strict(tmp_path, capsys):
+    project = Project(tmp_path)
+    try:
+        project.add_image(tmp_path / "absent.png", 5, 5)
+    finally:
+        project.close()
+
+    assert main(["validate", str(tmp_path)]) == 1
+    captured = capsys.readouterr()
+    details = json.loads(captured.out)["validation"]
+    assert details["errors"] == 1
+    assert "Missing source image" in details["first_error"]
+    assert "Missing source image" in captured.err
 
 
 def test_export_via_cli(tmp_path, capsys):

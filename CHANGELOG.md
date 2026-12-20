@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Headless `lannotex validate --strict` for CI, with JSON output and a failure exit code.
+
 ## [1.0.0] — 2026-12-08
 
 The stability release. Every part of Lannotex was audited by reproducing failures first, and
