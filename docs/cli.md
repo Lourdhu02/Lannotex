@@ -13,6 +13,7 @@ lannotex [--version] <command> [options]
 | `new` | Create an empty project |
 | `import` | Import LabelMe, COCO, YOLO, VOC or native JSONL into a project |
 | `analyze` | Validate a project and print a JSON report |
+| `validate` | Check project health and fail on blocking findings |
 | `export` | Export a project to a folder |
 | `invite` | Create a reviewer token for a team project |
 | `host` | Serve a team project |
@@ -65,12 +66,25 @@ Prints a JSON health report to stdout:
 
 `problems` lists up to 200 images that an export would skip, with the reason: validation
 errors, a missing file, missing dimensions or an unsaved recovery draft. `problems_truncated`
-counts any beyond the first 200. Progress goes to stderr, so stdout stays valid JSON. For
-example, you can fail a CI job when problems exist:
+counts any beyond the first 200. Progress goes to stderr, so stdout stays valid JSON.
+Use `analyze` for a report without failing on dataset findings.
+
+## `lannotex validate`
 
 ```bash
-lannotex analyze ./my-dataset | python -c "import json,sys; sys.exit(bool(json.load(sys.stdin)['problems']))"
+lannotex validate ./my-dataset --strict
 ```
+
+Runs the same checks without loading Qt. JSON on stdout includes the usual health
+report plus `validation`: the number of hard findings, the first hard finding if
+there is one, and warning counts by reason. The exit decision counts all findings,
+even if the display list is truncated. A short summary goes to stderr.
+
+Exit code is `1` on hard errors, such as missing images or invalid dimensions,
+or if the project could not be opened. `--strict` also exits `1` for warnings:
+unannotated images, invalid box size or geometry, polygons with duplicate vertices
+or zero area, self-intersections, and recovery drafts. Intentional no-target images
+are not unannotated. Exit code `0` means no findings blocked validation.
 
 ## `lannotex export`
 
