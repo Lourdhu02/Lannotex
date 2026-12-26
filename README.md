@@ -163,8 +163,8 @@ restore · relinking for moved images · EXIF orientation handled.
 
 Edits cost the shape you touched, not the document: 0.2 ms on a 200-shape image, gated at 16 ms
 in CI · virtualized image list (at most 1,024 records in memory) · background import, decoding
-and tiling · coordinates normalized to the original resolution · `lannotex export`, `import`
-and `analyze` run headless in CI with no display.
+and tiling · coordinates normalized to the original resolution · `lannotex export`, `import`,
+`analyze` and `validate` run headless in CI with no display.
 
 </details>
 
@@ -236,12 +236,14 @@ desktop app, not a hosted labelling service with a managed workforce.
 ```bash
 lannotex new ./dataset                                  # create a project
 lannotex analyze ./dataset                              # JSON health report: counts, problems, drafts
+lannotex validate ./dataset --strict                    # same checks; exit 1 if anything blocks training
 lannotex export ./dataset ./out --format "YOLO boxes" --split
 lannotex invite ./dataset "Alice"                       # print a one-time reviewer token
 lannotex host ./dataset --bind 0.0.0.0 --port 8765      # share a project on your LAN (TLS via --cert/--key)
 ```
 
-`analyze` writes clean JSON to stdout, so it can gate a training pipeline. See the
+Both write clean JSON to stdout. `validate` also sets the exit code, so it can gate a training
+pipeline or CI job on its own. See the
 [CLI reference](https://lourdhu02.github.io/Lannotex/cli/).
 
 ## Privacy

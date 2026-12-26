@@ -6,9 +6,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.1.0] — 2026-12-26
+
+A headless dataset check for CI, and the first release with outside contributions.
+
 ### Added
 
 - Headless `lannotex validate --strict` for CI, with JSON output and a failure exit code.
+
+### Fixed
+
+- `python -m lannotex` now returns the command's exit code. It exited with 0 even when the
+  command failed, so a failed `export` or `import` looked like success to a script.
 
 ## [1.0.0] — 2026-12-08
 
