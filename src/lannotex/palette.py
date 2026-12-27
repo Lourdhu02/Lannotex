@@ -2,6 +2,8 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QLineEdit, QListWidget, QListWidgetItem, QVBoxLayout
 
+from .i18n import tr
+
 
 def menu_commands(menubar):
     """(title, shortcut, action) for every enabled command, with its menu path for context."""
@@ -35,9 +37,9 @@ class CommandPalette(QDialog):
         self.setObjectName('palette'); self.setModal(True); self.resize(580, 400)
         self.commands = commands
         layout = QVBoxLayout(self); layout.setContentsMargins(10, 10, 10, 10); layout.setSpacing(8)
-        self.query = QLineEdit(); self.query.setPlaceholderText('Type a command…  (Enter runs it, Esc closes)')
-        self.query.setAccessibleName('Command search'); layout.addWidget(self.query)
-        self.results = QListWidget(); self.results.setAccessibleName('Matching commands'); layout.addWidget(self.results)
+        self.query = QLineEdit(); self.query.setPlaceholderText(tr('Type a command…  (Enter runs it, Esc closes)'))
+        self.query.setAccessibleName(tr('Command search')); layout.addWidget(self.query)
+        self.results = QListWidget(); self.results.setAccessibleName(tr('Matching commands')); layout.addWidget(self.results)
         self.query.textChanged.connect(self.refresh)
         self.query.returnPressed.connect(self.run)
         self.results.itemActivated.connect(lambda _: self.run())

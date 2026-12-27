@@ -7,6 +7,8 @@
 **The image annotation tool that doesn't slow down, doesn't phone home, and doesn't charge you.**<br>
 Boxes, polygons and classes · any image size · offline by default · MIT.
 
+**English** · [简体中文](https://github.com/Lourdhu02/Lannotex/blob/main/README.zh-CN.md) · [日本語](https://github.com/Lourdhu02/Lannotex/blob/main/README.ja.md)
+
 [![CI](https://img.shields.io/github/actions/workflow/status/Lourdhu02/Lannotex/ci.yml?branch=main&label=tests)](https://github.com/Lourdhu02/Lannotex/actions/workflows/ci.yml)
 [![Docs](https://img.shields.io/github/actions/workflow/status/Lourdhu02/Lannotex/docs.yml?branch=main&label=docs)](https://lourdhu02.github.io/Lannotex/)
 [![PyPI](https://img.shields.io/pypi/v/lannotex?color=37b8a5)](https://pypi.org/project/lannotex/)

@@ -64,6 +64,27 @@ New behavior should come with tests under `tests/`. Pure functions (geometry
 validation, export primitives, storage) are the easiest and most valuable to cover;
 UI interactions in `app.py`/`canvas.py` are covered via the smoke test.
 
+## Translations
+
+The interface is available in English, Japanese (`ja`) and Simplified Chinese (`zh_CN`). Command-line
+output and exported files stay in English, so scripts and datasets work the same everywhere.
+
+- **Marking text.** Wrap any text the user sees in `tr('…')` from `lannotex.i18n`. For text defined in
+  one place and shown in another (a table of names, say), mark it with `N_('…')` and call `tr()` where
+  it is displayed. Use `{0}`-style placeholders and `.format()`, never f-strings or `+`, so translators
+  can reorder words. A test fails if interface text is left unmarked.
+- **Updating catalogues.** After changing interface text, run `python scripts/i18n.py extract`, fill in
+  the new entries in `src/lannotex/locale/lannotex_*.ts`, then `python scripts/i18n.py compile`.
+  `python scripts/i18n.py check` reports anything untranslated or not compiled; the test suite runs it.
+- **Improving a translation.** Edit the `<translation>` text in the `.ts` file, in a text editor or Qt
+  Linguist (`pyside6-linguist`), then compile. Keep placeholders such as `{0}` and `{0:,}` exactly as they
+  are, and keep `&&` where it appears (it shows as a single `&`).
+- **Adding a language.** Add its Qt locale code to `CODES` in `scripts/i18n.py` and to `LANGUAGES` in
+  `src/lannotex/i18n.py` (named in its own language), then extract, translate and compile.
+
+To see the app in another language without changing your settings, start it with
+`LANNOTEX_LANG=ja lannotex`.
+
 ## Reporting issues
 
 - Include your OS, Python version, and Lannotex version (`lannotex --version`).

@@ -11,7 +11,7 @@ a = Analysis(
     ['run_lannotex.py'],
     pathex=['src'],
     binaries=[],
-    datas=[],
+    datas=[('src/lannotex/locale/*.qm', 'lannotex/locale')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

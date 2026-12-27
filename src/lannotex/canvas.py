@@ -8,6 +8,7 @@ from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from .domain import Annotation, validate, validate_cached
+from .i18n import tr
 from .tiles import TILE, TileCache
 
 CACHE_LIMIT = 8192
@@ -50,7 +51,7 @@ class Canvas(QWidget):
         self.setFocusPolicy(Qt.StrongFocus)
         self.setMouseTracking(True)
         self.setMinimumSize(280, 200)
-        self.setAccessibleName('Image annotation canvas')
+        self.setAccessibleName(tr('Image annotation canvas'))
         self.image = None
         self.annotations = []
         self.colors = {}
@@ -66,8 +67,8 @@ class Canvas(QWidget):
         self.preview = None
         self.redraw_id = None
         self.space = False
-        self.empty_title = 'Your next dataset starts here'
-        self.empty_detail = 'Create or open a project, then import your images.'
+        self.empty_title = tr('Your next dataset starts here')
+        self.empty_detail = tr('Create or open a project, then import your images.')
         self.pyramid = None
         self.draw_tiles_count = 0
         self.tiles = TileCache()
@@ -442,12 +443,12 @@ class Canvas(QWidget):
         p = self.normalized(event.position())
         if self.mode in ('box','polygon'):
             if not self.label:
-                self.message.emit('Add and select a label before drawing.'); return
+                self.message.emit(tr('Add and select a label before drawing.')); return
             if self.mode == 'polygon':
                 if len(self.points) >= 3 and self._near(self.points[0], event.position(), CLOSE_RADIUS):
                     self.finish_polygon(); return
                 if self.points and self._near(self.points[-1], event.position(), REPEAT_RADIUS): return
-                if len(self.points) >= 1000: self.message.emit('A polygon supports up to 1000 vertices.'); return
+                if len(self.points) >= 1000: self.message.emit(tr('A polygon supports up to 1000 vertices.')); return
                 self.points.append(p); self.update(); return
             self.drag = {'kind':'draw','start':p,'button':event.button()}
             return
@@ -577,7 +578,7 @@ class Canvas(QWidget):
         a = next((deepcopy(x) for x in self.annotations if x.id == self.selection and x.kind=='polygon'), None)
         if a is None or self.vertex is None: return
         if not 0 <= self.vertex < len(a.geometry): self.vertex = None; self.update(); return
-        if len(a.geometry) <= 3: self.message.emit('A polygon must retain at least three vertices.'); return
+        if len(a.geometry) <= 3: self.message.emit(tr('A polygon must retain at least three vertices.')); return
         a.geometry.pop(self.vertex)
         errors = validate(a,set(self.colors))
         if errors: self.message.emit(errors[0]); return
@@ -588,7 +589,7 @@ class Canvas(QWidget):
         a = next((x for x in self.annotations if x.id == self.selection and x.kind != 'classification'), None)
         if a:
             self.set_mode(a.kind); self.redraw_id = a.id; self.label = a.label
-            self.message.emit('Draw the replacement. Escape keeps the original annotation.')
+            self.message.emit(tr('Draw the replacement. Escape keeps the original annotation.'))
 
     def _reset_drawing(self):
         self.points = []; self.drag = None; self.preview = None; self.redraw_id = None
