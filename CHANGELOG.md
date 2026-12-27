@@ -8,6 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A migration guide for LabelImg datasets and keyboard shortcuts.
 - Headless `lannotex validate --strict` for CI, with JSON output and a failure exit code.
 
 ## [1.0.0] — 2026-12-08

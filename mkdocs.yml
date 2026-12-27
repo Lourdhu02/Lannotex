@@ -72,6 +72,7 @@ nav:
       - Team projects: TEAM.md
       - Troubleshooting: guide/troubleshooting.md
   - Coming from LabelMe: migrate-from-labelme.md
+  - Coming from LabelImg: migrate-from-labelimg.md
   - Command line: cli.md
   - Reference:
       - Architecture: reference/architecture.md

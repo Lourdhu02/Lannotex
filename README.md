@@ -17,6 +17,7 @@ Boxes, polygons and classes · any image size · offline by default · MIT.
 [**Documentation**](https://lourdhu02.github.io/Lannotex/) ·
 [Quick start](https://lourdhu02.github.io/Lannotex/getting-started/quickstart/) ·
 [Coming from LabelMe](https://lourdhu02.github.io/Lannotex/migrate-from-labelme/) ·
+[Coming from LabelImg](https://lourdhu02.github.io/Lannotex/migrate-from-labelimg/) ·
 [Troubleshooting](https://lourdhu02.github.io/Lannotex/guide/troubleshooting/) ·
 [Releases](https://github.com/Lourdhu02/Lannotex/releases)
 
