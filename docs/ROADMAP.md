@@ -16,6 +16,7 @@ images of any size. No account, no subscription, MIT.
 | **Crash safety** | Recovery drafts, transactional saves, and undo history that survives a kill. |
 | **Teams** | Optional LAN host, per-reviewer tokens, background sync, explicit conflict resolution, audit history. |
 | **Reach** | PyPI, standalone builds for Windows, macOS and Linux, and a headless CLI for CI. |
+| **CI gate** | `lannotex validate --strict` exits non-zero on missing images, bad geometry, unannotated images and leftover drafts, with a JSON report. |
 
 ## Next
 
@@ -42,8 +43,8 @@ ever.
 ### Dataset health
 
 Label distribution, tiny and huge outliers, duplicate and near-duplicate images, overlapping
-shapes, and missing required attributes — in the Analysis panel and as
-`lannotex validate --strict` for CI.
+shapes, and missing required attributes — in the Analysis panel, and as further checks in
+`lannotex validate`.
 
 ### Shipping like software
 

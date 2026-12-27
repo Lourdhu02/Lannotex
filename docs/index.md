@@ -61,7 +61,7 @@ or join a team.
 | **Images** | JPEG, PNG, WebP, TIFF, BigTIFF, BMP, including 16-bit |
 | **Export** | Labelme JSON, YOLO boxes, YOLO segments, Pascal VOC, COCO JSON, classification CSV, native JSONL |
 | **Import** | LabelMe, COCO, YOLO, Pascal VOC, native JSONL — detected automatically |
-| **Automate** | `lannotex export`, `import` and `analyze` run headless, with no display |
+| **Automate** | `lannotex export`, `import`, `analyze` and `validate` run headless, with no display |
 | **Platforms** | Windows, macOS, Linux · Python 3.11–3.14, or a standalone build |
 | **Licence** | MIT |
 
