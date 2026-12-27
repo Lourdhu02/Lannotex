@@ -4,6 +4,10 @@ from pathlib import Path
 from PySide6.QtCore import QAbstractListModel, QModelIndex, QSize, Qt
 from PySide6.QtGui import QColor
 
+from .i18n import N_, tr
+
+STATES = {'new': N_('Unlabeled'), 'done': N_('Labeled'), 'empty': N_('No targets')}
+
 
 class ImageListModel(QAbstractListModel):
     """Virtual list: at most eight pages of 128 metadata records in memory."""
@@ -82,7 +86,7 @@ class ImageListModel(QAbstractListModel):
         row = self.record(index.row())
         if row is None: return None
         if role == Qt.DisplayRole:
-            state = {'new':'Unlabeled', 'done':'Labeled', 'empty':'No targets'}.get(row['status'],row['status'])
+            state = tr(STATES[row['status']]) if row['status'] in STATES else row['status']
             return f"{Path(row['path']).name}\n{state}  ·  {row['width']} × {row['height']}"
         if role == Qt.ToolTipRole: return row['path']
         if role == Qt.DecorationRole and self.show_thumbnails:

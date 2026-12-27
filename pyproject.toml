@@ -69,7 +69,7 @@ version = { attr = "lannotex.__version__" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-lannotex = ["py.typed"]
+lannotex = ["py.typed", "locale/*.qm", "locale/*.ts"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
