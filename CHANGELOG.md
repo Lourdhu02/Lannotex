@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The interface in Japanese and Simplified Chinese. Lannotex follows the system language; choose another
+  under Help → Keyboard & preferences. Standard Qt buttons and dialogs follow the same language.
+  Command-line output and exported files stay in English, and so, for now, do validation messages and
+  progress from background jobs.
+
 ## [1.1.0] — 2026-12-26
 
 A headless dataset check for CI, and the first release with outside contributions.
