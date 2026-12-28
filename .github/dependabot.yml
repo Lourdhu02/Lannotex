@@ -18,6 +18,12 @@ updates:
       python-tooling:
         patterns: ["*"]
         exclude-patterns: ["pyside6*", "shiboken6"]
+    ignore:
+      # 6.12.0 over-releases objects on every QThreadPool job; pyproject.toml excludes it too.
+      - dependency-name: "pyside6*"
+        versions: ["6.12.0"]
+      - dependency-name: "shiboken6"
+        versions: ["6.12.0"]
   - package-ecosystem: pip
     directory: /docs
     schedule:
