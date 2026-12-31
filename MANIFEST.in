@@ -6,4 +6,4 @@ include requirements-windows-build.txt
 recursive-include docs *.md
 recursive-include LICENSES *.md *.txt
 recursive-include scripts *.ps1 *.sh *.py
-recursive-include tests *.py
+recursive-include tests *.py *.onnx

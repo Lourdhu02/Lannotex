@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Smart polygon.** Click an object and a Segment Anything model running on your computer proposes
+  its outline; click again to add to it, right-click to leave an area out, `Enter` to add it as a
+  polygon. Optional: install `lannotex[ai]` and point Lannotex at a model's encoder and decoder
+  `.onnx` files. Nothing is uploaded or downloaded. See the new Smart polygon guide.
+
 ## [1.1.0] — 2026-12-27
 
 A headless dataset check for CI, the interface in Japanese and Simplified Chinese, and the first

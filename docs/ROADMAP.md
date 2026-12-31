@@ -16,6 +16,7 @@ images of any size. No account, no subscription, MIT.
 | **Crash safety** | Recovery drafts, transactional saves, and undo history that survives a kill. |
 | **Teams** | Optional LAN host, per-reviewer tokens, background sync, explicit conflict resolution, audit history. |
 | **Reach** | PyPI, standalone builds for Windows, macOS and Linux, and a headless CLI for CI. |
+| **Smart polygon** | Click an object and a local Segment Anything model outlines it; refine with more clicks, accept with Enter. Optional `ai` extra, nothing uploaded. |
 | **CI gate** | `lannotex validate --strict` exits non-zero on missing images, bad geometry, unannotated images and leftover drafts, with a JSON report. |
 
 ## Next
@@ -35,10 +36,10 @@ ask for first.
 
 ### AI assist, on your machine
 
-Click-to-polygon with SAM, and pre-labelling with your own YOLO `.onnx`, as proposals you
-accept or reject. Shipped as an optional extra so the base install stays small. Models are
-downloaded only when you ask, verified by checksum, and run locally. No third-party service,
-ever.
+Click-to-polygon with a local Segment Anything model is done (see Done). Next: pre-labelling
+with your own YOLO `.onnx`, prompts from text, and an optional model download that verifies
+checksums. Shipped as an optional extra so the base install stays small, run locally, no
+third-party service, ever.
 
 ### Dataset health
 

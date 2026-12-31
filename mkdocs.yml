@@ -67,6 +67,7 @@ nav:
       - Quick start: getting-started/quickstart.md
   - User guide:
       - Annotating: guide/annotating.md
+      - Smart polygon: guide/smart-polygon.md
       - Projects & safety: guide/projects.md
       - Import & export: guide/import-export.md
       - Team projects: TEAM.md
