@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.2.0] — 2026-12-31
+
+Smart polygon: click an object and a model running on your own computer outlines it.
+
 ### Added
 
 - **Smart polygon.** Click an object and a Segment Anything model running on your computer proposes
