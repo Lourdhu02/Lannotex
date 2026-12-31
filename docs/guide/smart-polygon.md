@@ -22,13 +22,28 @@ Smart polygon is optional, so the base install stays small.
     Anything export with the standard inputs works, including those made by
     [samexporter](https://github.com/vietanhdev/samexporter):
 
-    | Model | Size | Speed on a laptop CPU | Licence |
+    | Model | Size | Speed on a CPU | Licence |
     | --- | --- | --- | --- |
-    | **MobileSAM** | about 40 MB | fastest | Apache-2.0 |
+    | **MobileSAM** | about 44 MB | fastest | Apache-2.0 |
     | SAM ViT-B | about 360 MB | slower, more precise edges | Apache-2.0 |
 
-    Start with MobileSAM. samexporter documents how to export or download each one. Check the
-    licence of any model you use; it applies to the model files, not to Lannotex.
+    Start with MobileSAM. These two files were tested with Lannotex; put both in one folder:
+
+    ```bash
+    mkdir mobilesam && cd mobilesam
+    curl -LO https://github.com/CVHub520/X-AnyLabeling/releases/download/v0.2.0/mobile_sam.encoder.onnx
+    curl -LO https://github.com/CVHub520/X-AnyLabeling/releases/download/v0.2.0/sam_vit_h_4b8939.decoder.onnx
+    ```
+
+    | File | SHA-256 |
+    | --- | --- |
+    | `mobile_sam.encoder.onnx` (28 MB) | `2961df55d9092ef6a804796b02a744923797772893fa3de2ad5d9fa26685fd21` |
+    | `sam_vit_h_4b8939.decoder.onnx` (16 MB) | `22cf85e35d14182f4b4712364264c06b22edbef63f065189586f080ef4e2f325` |
+
+    They are hosted by the X-AnyLabeling project. On a plain CPU with no GPU, preparing a 741 × 500
+    photo took about half a second and each click under 0.1 s. samexporter documents how to
+    export other models. Check the licence of any model you use; it applies to the model files,
+    not to Lannotex.
 
 3. **Point Lannotex at the folder.** The first time you pick the Smart tool, Lannotex asks for
     it. You can change it later under **Help → Keyboard & preferences → Smart polygon model**.
