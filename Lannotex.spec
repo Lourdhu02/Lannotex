@@ -16,7 +16,8 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    # Smart polygon's optional runtime stays out of the installers: same size on every platform.
+    excludes=['onnxruntime', 'numpy'],
     noarchive=False,
     optimize=0,
 )
