@@ -156,9 +156,10 @@ def _components(rows: Any, starts: Any, ends: Any, eight: bool) -> list[int]:
         while parent[i] != i: parent[i] = parent[parent[i]]; i = parent[i]
         return i
     if len(rows):
-        bounds = np.searchsorted(rows, np.arange(rows[-1] + 2))
+        # Plain ints: indexes into the run arrays, one row's runs at a time.
+        bounds: list[int] = np.searchsorted(rows, np.arange(rows[-1] + 2)).tolist()
         reach = 1 if eight else 0
-        for row in range(rows[-1]):
+        for row in range(int(rows[-1])):
             a, a_end, b, b_end = bounds[row], bounds[row + 1], bounds[row + 1], bounds[row + 2]
             while a < a_end and b < b_end:
                 if starts[a] < ends[b] + reach and starts[b] < ends[a] + reach:
