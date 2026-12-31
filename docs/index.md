@@ -57,6 +57,7 @@ or join a team.
 | | |
 | --- | --- |
 | **Annotate** | Bounding boxes, polygons, multi-label image classes, explicit "no targets" |
+| **Smart polygon** | Click an object and a local Segment Anything model outlines it · optional, nothing uploaded · [guide](guide/smart-polygon.md) |
 | **Pipelines** | Classification, detection, segmentation, or all three — each shows only its own tools |
 | **Images** | JPEG, PNG, WebP, TIFF, BigTIFF, BMP, including 16-bit |
 | **Export** | Labelme JSON, YOLO boxes, YOLO segments, Pascal VOC, COCO JSON, classification CSV, native JSONL |
