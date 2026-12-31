@@ -136,7 +136,8 @@ native JSONL, detected from whatever you point at.
 <details open>
 <summary><b>Annotate</b></summary>
 
-Bounding boxes · polygons with vertex drag, insert and delete · multi-label image classes ·
+Bounding boxes · polygons with vertex drag, insert and delete · **smart polygon: click an object
+and a local Segment Anything model outlines it** · multi-label image classes ·
 "no target" negatives · 100-step undo/redo · number keys 1–9 to pick a label · zoom under the
 pointer, pan and arrow-key nudging · focus mode · light and dark themes.
 
@@ -216,7 +217,7 @@ without converting anything.
 | Crash recovery and transactional saves | ✅ | Optional autosave |
 | Team review with conflict handling | ✅ | — |
 | Headless export and validation CLI | ✅ | Example scripts |
-| AI-assisted annotation (SAM) | Not yet | ✅ |
+| AI-assisted annotation (SAM) | ✅ Runs locally, optional extra | ✅ |
 | Circles, lines, points, rotated boxes | Not yet | ✅ |
 
 Based on LabelMe's published features and pricing as of October 2026. The
@@ -229,8 +230,8 @@ covers which LabelMe shapes import today.
 people's servers, work with large or dense images, or want the whole toolchain under a
 permissive licence.
 
-**Not yet, if** you need AI-assisted segmentation such as SAM, or shapes beyond boxes and
-polygons — points, lines, circles, rotated boxes and keypoints are on the
+**Not yet, if** you need shapes beyond boxes and polygons — points, lines, circles, rotated
+boxes and keypoints are on the
 [roadmap](https://lourdhu02.github.io/Lannotex/ROADMAP/) but not here today. Lannotex is also a
 desktop app, not a hosted labelling service with a managed workforce.
 

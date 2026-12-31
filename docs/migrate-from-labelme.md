@@ -62,11 +62,11 @@ published features and pricing as of October 2026.
 | Validation before saving | Geometry (bounds, self-intersection, zero area) and labels | Label names |
 | Team review with conflict handling | Built in (LAN host) | No |
 | Headless export / validation | `lannotex export`, `lannotex analyze` | Conversion scripts in its examples |
-| AI-assisted annotation (SAM, YOLO-World) | Not yet | Yes |
+| AI-assisted annotation | Smart polygon with a local SAM model | SAM, YOLO-World and more |
 | Circles, lines, points, rotated boxes, masks | Not yet | Yes |
 | Video annotation | No | Yes |
 | UI languages | English | 20 |
 
-If you depend on AI-assisted segmentation or the extra shape types today, LabelMe is
+If you depend on the extra shape types or a wider choice of AI models today, LabelMe is
 the better fit for now. If you want a free, permissively licensed tool that keeps large
 datasets organized and safe, Lannotex is built for that.
