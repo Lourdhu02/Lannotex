@@ -5,11 +5,12 @@ import json
 import os
 import sys
 import uuid
+from collections import OrderedDict
 from copy import deepcopy
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QModelIndex, QSettings, QSignalBlocker, QSize, Qt, QThreadPool, QTimer, Slot
-from PySide6.QtGui import QAction, QColor, QKeySequence
+from PySide6.QtGui import QAction, QColor, QImage, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
@@ -47,7 +48,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import __version__
+from . import __version__, assist
 from .canvas import Canvas
 from .domain import Annotation, Document, validate_all
 from .exporters import EXPORT_FORMATS, analyze, export_project
@@ -84,7 +85,7 @@ DEFAULT_KEYS = {'save':'Ctrl+S','save_next':'Ctrl+Return','previous':'Alt+Left',
                 'undo':'Ctrl+Z','redo':'Ctrl+Shift+Z','delete':'Del','cancel':'Esc','finish':'Return',
                 'fit':'F','select':'V','box':'B','polygon':'P','duplicate':'Ctrl+D','redraw':'R',
                 'vertex':'Shift+Del','focus':'Ctrl+Shift+F','open':'Ctrl+O','import':'Ctrl+I',
-                'zoom_in':'Ctrl+=','zoom_out':'Ctrl+-','actual':'Ctrl+1','minimap':'M','grid':'G','palette':'Ctrl+K'}
+                'zoom_in':'Ctrl+=','zoom_out':'Ctrl+-','actual':'Ctrl+1','minimap':'M','grid':'G','palette':'Ctrl+K','smart':'S'}
 
 
 def button(text, callback, primary=False):
@@ -118,6 +119,10 @@ class Main(QMainWindow):
         self.thumbnails = Thumbnails(self); self.thumbnails.prune_later()
         self.loader.ready.connect(self.image_ready); self.loader.failed.connect(self.image_failed)
         self.tile_pool = QThreadPool(self); self.tile_pool.setMaxThreadCount(1); self.tile_job = None
+        # Smart polygon: one model, a few cached image embeddings, one background encode at a time.
+        self.assist_pool = QThreadPool(self); self.assist_pool.setMaxThreadCount(1)
+        self.assist_predictor = None; self.assist_model = None; self.assist_cache = OrderedDict()
+        self.assist_job = None; self.assist_again = False; self.assist_pending = None
         self.tile_cache_root = tile_cache_dir()
         global _PRUNED
         if not _PRUNED:
@@ -198,7 +203,7 @@ class Main(QMainWindow):
         top=QHBoxLayout(); self.image_title=label(tr('Annotation studio'),'section'); top.addWidget(self.image_title,1)
         self.save_badge=label(tr('No project'),'save'); top.addWidget(self.save_badge); middle.addLayout(top)
         tools=QHBoxLayout(); self.tool_buttons={}
-        for text,mode,key in [(N_('Select'),'select','V'),(N_('Box'),'box','B'),(N_('Polygon'),'polygon','P')]:
+        for text,mode,key in [(N_('Select'),'select','V'),(N_('Box'),'box','B'),(N_('Polygon'),'polygon','P'),(N_('Smart'),'smart','S')]:
             text=tr(text); tool=QToolButton(); tool.setText(f'{text}  {key}'); tool.setCheckable(True); tool.setToolTip(tr('{0} tool ({1})').format(text, key)); tool.setProperty('caption',text)
             tool.clicked.connect(lambda checked=False,m=mode:self.set_tool(m)); tools.addWidget(tool); self.tool_buttons[mode]=tool
         self.tool_buttons['select'].setChecked(True)
@@ -216,6 +221,7 @@ class Main(QMainWindow):
         self.canvas=Canvas(); self.canvas.edited.connect(self.commit); self.canvas.selected.connect(self.selection_changed)
         self.canvas.message.connect(self.notice); self.canvas.zoomed.connect(self.zoom_changed)
         self.canvas.tiles_wanted.connect(self.request_tiles); self.canvas.mode_changed.connect(self.show_tool)
+        self.canvas.prompted.connect(self.smart_prompted)
         self.canvas.show_minimap=self.settings.value('minimap',True,type=bool); self.canvas.show_grid=self.settings.value('pixel_grid',True,type=bool)
         middle.addWidget(self.canvas,1)
         footer=QHBoxLayout(); self.prev_button=button('',lambda:self.navigate(-1)); self.prev_button.setToolTip(tr('Previous image (Alt+Left)'))
@@ -343,7 +349,7 @@ class Main(QMainWindow):
         add(view,tr('Focus mode'),self.toggle_focus,'focus')
         add(view,tr('Toggle light / dark'),self.toggle_theme); add(view,tr('Analysis'),self.show_analysis)
         add(view,tr('Previous image'),lambda:self.navigate(-1),'previous'); add(view,tr('Next image'),lambda:self.navigate(1),'next')
-        for mode,text in (('select',N_('Select tool')),('box',N_('Box tool')),('polygon',N_('Polygon tool'))): add(view,tr(text),lambda checked=False,m=mode:self.set_tool(m),mode)
+        for mode,text in (('select',N_('Select tool')),('box',N_('Box tool')),('polygon',N_('Polygon tool')),('smart',N_('Smart polygon tool'))): add(view,tr(text),lambda checked=False,m=mode:self.set_tool(m),mode)
         helpmenu=self.menuBar().addMenu(tr('Help')); add(helpmenu,tr('Keyboard && preferences'),self.preferences)
         add(helpmenu,tr('About Lannotex'),self.about)
         self.update_action_labels()
@@ -403,7 +409,8 @@ class Main(QMainWindow):
         tasks=self.project.setting('tasks',['box','polygon','classification']) if opened else []
         objects=bool(set(tasks)&{'box','polygon'})
         for mode,b in self.tool_buttons.items():
-            b.setEnabled(ready and (mode=='select' or mode in tasks)); b.setVisible(objects if mode=='select' else mode in tasks)
+            needs='polygon' if mode=='smart' else mode
+            b.setEnabled(ready and (mode=='select' or needs in tasks)); b.setVisible(objects if mode=='select' else needs in tasks)
         self.pipeline_title.setText(' / '.join(tr(TASK_TITLES[t]) for t in tasks if t in TASK_TITLES) if opened else tr('ANNOTATION WORKSPACE'))
         self.class_section.setVisible('classification' in tasks)
         self.object_section.setVisible(objects)
@@ -559,6 +566,7 @@ class Main(QMainWindow):
         self.notice(tr('{0} × {1} px · full-resolution coordinates · local project').format(self.current['width'], self.current['height']))
         if self.dirty and self.settings.value('autosave',True,type=bool): self.timer.start(700)
         self.prefetch_neighbors()
+        if self.canvas.mode=='smart': self.request_embedding()
 
     def prefetch_neighbors(self):
         if not self.project or not self.current: return
@@ -721,13 +729,90 @@ class Main(QMainWindow):
 
     def set_tool(self,mode):
         if not self.current or self.loading: return
-        if mode!='select' and mode not in self.project.setting('tasks',['box','polygon','classification']): return
+        needs='polygon' if mode=='smart' else mode
+        if mode!='select' and needs not in self.project.setting('tasks',['box','polygon','classification']): return
+        if mode=='smart' and not self.prepare_assist():
+            self.show_tool(self.canvas.mode); return
         self.canvas.set_mode(mode)
         for m,b in self.tool_buttons.items(): b.setChecked(m==mode)
         hints={'select':tr('Drag to move · corner handles resize · arrow keys nudge · double-click an edge to add a vertex'),
                'box':tr('Drag across an object to draw a box · Escape cancels'),
-               'polygon':tr('Click each vertex · Enter finishes · Escape cancels')}
+               'polygon':tr('Click each vertex · Enter finishes · Escape cancels'),
+               'smart':tr('Click an object to outline it · right-click excludes an area · Enter adds it · Backspace undoes a click')}
         self.notice(hints[mode])
+        if mode=='smart': self.request_embedding()
+
+    def prepare_assist(self):
+        """True when smart polygon can run: the optional runtime is installed and a model is chosen."""
+        if not assist.available():
+            QMessageBox.information(self,tr('Smart polygon'),tr('Smart polygon needs the optional AI runtime, which the standalone downloads do not include yet. Install Lannotex with it:\n\npip install "lannotex[ai]"\n\nthen restart Lannotex.'))
+            return False
+        folder=self.settings.value('sam_model','')
+        try:
+            if folder: assist.find_model(folder); return True
+        except assist.AssistError: pass
+        folder=QFileDialog.getExistingDirectory(self,tr('Choose the folder with your Segment Anything encoder and decoder (.onnx)'))
+        if not folder: return False
+        try: assist.find_model(folder)
+        except assist.AssistError as error: self.fail(tr('Smart polygon'),error); return False
+        self.settings.setValue('sam_model',folder); return True
+
+    def assist_key(self):
+        image=self.canvas.image
+        if not self.current or image is None: return None
+        return (self.current['id'],image.width(),image.height(),str(self.settings.value('sam_model','')))
+
+    def request_embedding(self):
+        """Encode the open image in the background, once; clicks wait for it if they come early."""
+        key=self.assist_key()
+        if key is None or key in self.assist_cache: return
+        if self.assist_job: self.assist_again=True; return
+        image=self.canvas.image.convertToFormat(QImage.Format_RGB888)
+        width,height,line=image.width(),image.height(),image.bytesPerLine()
+        import numpy as np
+        rgb=np.frombuffer(image.constBits(),np.uint8,count=height*line).reshape(height,line)[:,:width*3].reshape(height,width,3).copy()
+        folder=key[3]; predictor=self.assist_predictor if self.assist_model==folder else None
+        def encode(cancel,progress):
+            model=predictor or assist.Predictor(*assist.find_model(folder))
+            return key,folder,model,model.embed(rgb)
+        job=Job(encode); job.events.result.connect(self.embedding_ready)
+        job.events.error.connect(self.embedding_failed); job.events.finished.connect(self.embedding_finished)
+        self.assist_job=job; self.notice(tr('Preparing the image for smart polygon…')); self.assist_pool.start(job)
+
+    @Slot(object)
+    def embedding_ready(self,result):
+        key,folder,model,embedding=result
+        self.assist_model,self.assist_predictor=folder,model
+        self.assist_cache[key]=embedding
+        while len(self.assist_cache)>4: self.assist_cache.popitem(last=False)
+        if key==self.assist_key():
+            if self.assist_pending: self.smart_prompted(self.assist_pending)
+            else: self.notice(tr('Smart polygon is ready. Click an object.'))
+        self.assist_pending=None
+
+    @Slot(str)
+    def embedding_failed(self,error):
+        self.assist_pending=None
+        if self.canvas.mode=='smart': self.canvas.set_mode('select')
+        self.fail(tr('Smart polygon'),error)
+
+    @Slot()
+    def embedding_finished(self):
+        self.assist_job=None
+        if self.assist_again: self.assist_again=False; self.request_embedding()
+
+    def smart_prompted(self,prompts):
+        """The clicks changed: ask the model for the matching polygon, or wait for the image to be encoded."""
+        if not prompts: self.canvas.set_proposal(None); return
+        key=self.assist_key(); embedding=self.assist_cache.get(key) if key else None
+        if embedding is None or self.assist_predictor is None:
+            self.assist_pending=prompts; self.request_embedding(); return
+        height,width=embedding['size']
+        try: polygon=self.assist_predictor.polygon(embedding,[(x*width,y*height,int(label)) for x,y,label in prompts])
+        except Exception as error: self.fail(tr('Smart polygon'),error); return
+        self.canvas.set_proposal(polygon)
+        self.notice(tr('Enter adds it · click to refine · right-click excludes an area · Escape clears') if polygon
+                    else tr('Nothing found there. Click inside the object, or add another point.'))
 
     def refresh_labels(self):
         self.guard=True; active=self.label_combo.currentText(); self.label_combo.clear(); self.classes.clear()
@@ -1328,6 +1413,12 @@ class Main(QMainWindow):
             editor=QKeySequenceEdit(QKeySequence(value)); editor.setMaximumSequenceLength(1); table.setCellWidget(i,1,editor); fields[key]=editor
         layout.addWidget(table)
         layout.addWidget(button(tr('Toggle light / dark'),self.toggle_theme))
+        model=QLineEdit(self.settings.value('sam_model','')); model.setPlaceholderText(tr('Folder with a Segment Anything encoder and decoder (.onnx)'))
+        def browse_model():
+            path=QFileDialog.getExistingDirectory(dialog,tr('Choose the folder with your Segment Anything encoder and decoder (.onnx)'),model.text())
+            if path: model.setText(path)
+        row=QHBoxLayout(); row.addWidget(label(tr('Smart polygon model'))); row.addWidget(model,1); row.addWidget(button(tr('Browse…'),browse_model)); layout.addLayout(row)
+        layout.addWidget(label(tr('Runs on this computer. Nothing is downloaded or sent anywhere.')))
         language=QComboBox(); language.addItem(tr('System language'),'system')
         for code,name in LANGUAGES.items(): language.addItem(name,code)
         language.setCurrentIndex(max(0,language.findData(self.settings.value('language','system'))))
@@ -1339,7 +1430,10 @@ class Main(QMainWindow):
             values=[v for v in bindings.values() if v]
             if len(values)!=len(set(values)): QMessageBox.warning(dialog,tr('Shortcut conflict'),tr('Choose unique shortcuts.')); return
             self.bindings=bindings; self.settings.setValue('keys',bindings); self.settings.setValue('autosave',autosave.isChecked())
-            self.settings.setValue('language',language.currentData()); self.update_action_labels(); dialog.accept()
+            self.settings.setValue('language',language.currentData())
+            if model.text().strip()!=self.settings.value('sam_model',''):
+                self.settings.setValue('sam_model',model.text().strip()); self.assist_cache.clear()
+            self.update_action_labels(); dialog.accept()
         buttons.accepted.connect(accept); buttons.rejected.connect(dialog.reject); dialog.exec()
 
     def closeEvent(self,event):
@@ -1356,7 +1450,7 @@ class Main(QMainWindow):
         # A decode that finishes after this point belongs to nothing; its result must be ignored.
         self.token+=1
         self.cancel_tiles(); self.loader.stop()
-        for pool,limit in ((self.thumbnails.pool,3000),(self.tile_pool,5000),(self.pool,8000)):
+        for pool,limit in ((self.thumbnails.pool,3000),(self.tile_pool,5000),(self.assist_pool,30000),(self.pool,8000)):
             pool.clear()
             if not pool.waitForDone(limit):
                 self.closing=False

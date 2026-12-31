@@ -8,6 +8,8 @@ PATHS = {
     'select': '<path d="M5 3l13 7.5-5.5 1.8L10 18z"/><path d="M12.5 12.3 17 19"/>',
     'box': '<rect x="4" y="5" width="16" height="14" rx="1.5"/><path d="M4 9h2M18 9h2M4 15h2M18 15h2"/>',
     'polygon': '<path d="M6.5 18.5 3.5 9.5l8-6 9 6.5-3.5 8.5z"/><circle cx="6.5" cy="18.5" r="1.3"/><circle cx="3.5" cy="9.5" r="1.3"/><circle cx="11.5" cy="3.5" r="1.3"/><circle cx="20.5" cy="10" r="1.3"/><circle cx="17" cy="18.5" r="1.3"/>',
+    # A polygon outline with a spark: the outline is drawn for you.
+    'smart': '<path d="M5 19 3.5 11l6-6.5 5 2"/><path d="M20.5 13 17 19.5H5"/><path d="M17.5 3v6M14.5 6h6"/>',
     'undo': '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
     'redo': '<path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>',
     'fit': '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>',

@@ -45,6 +45,8 @@ class Canvas(QWidget):
     message = Signal(str)
     tiles_wanted = Signal()
     mode_changed = Signal(str)
+    # Smart polygon: the click prompts changed; the window answers with set_proposal().
+    prompted = Signal(object)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -63,6 +65,8 @@ class Canvas(QWidget):
         self.zoom = 1.
         self.pan = QPointF()
         self.points = []
+        self.prompts = []       # smart polygon clicks: [x, y, 1 to add | 0 to exclude], normalized
+        self.proposal = None    # the polygon the model suggests for those clicks, normalized
         self.drag = None
         self.preview = None
         self.redraw_id = None
@@ -206,7 +210,7 @@ class Canvas(QWidget):
 
     def mode_cursor(self):
         if self.space: return Qt.OpenHandCursor
-        return Qt.CrossCursor if self.mode in ('box', 'polygon') else Qt.ArrowCursor
+        return Qt.CrossCursor if self.mode in ('box', 'polygon', 'smart') else Qt.ArrowCursor
 
     def _apply_mode(self, mode):
         changed = mode != self.mode
@@ -316,6 +320,15 @@ class Canvas(QWidget):
             painter.drawPolyline(QPolygonF([self.screen(p) for p in self.points]))
             for p in self.points:
                 painter.setBrush(QColor('#f4ba58')); painter.drawEllipse(self.screen(p), 3.5, 3.5)
+        if self.proposal:
+            color = QColor(self.colors.get(self.label, '#38bfa7'))
+            fill = QColor(color); fill.setAlphaF(max(.2, self.opacity))
+            painter.setPen(QPen(color, 2, Qt.DashLine)); painter.setBrush(fill)
+            painter.drawPolygon(QPolygonF([self.screen(p) for p in self.proposal]))
+        for x, y, label in self.prompts:
+            painter.setPen(QPen(QColor('#ffffff'), 1.5))
+            painter.setBrush(QColor('#2fbf71') if label else QColor('#e5484d'))
+            painter.drawEllipse(self.screen((x, y)), 5, 5)
         self.draw_minimap(painter, r)
 
     def draw_visible(self, painter, r, image):
@@ -439,6 +452,14 @@ class Canvas(QWidget):
             self.drag = {'kind':'pan','start':event.position(),'pan':QPointF(self.pan),'button':event.button()}
             self.setCursor(Qt.ClosedHandCursor)
             return
+        if self.mode == 'smart' and event.button() in (Qt.LeftButton, Qt.RightButton):
+            if not self.image_rect().contains(event.position()): return
+            if not self.label:
+                self.message.emit(tr('Add and select a label before drawing.')); return
+            # Left click adds the object under it; right click or Shift-click excludes that area.
+            exclude = event.button() == Qt.RightButton or bool(event.modifiers() & Qt.ShiftModifier)
+            self.prompts.append([*self.normalized(event.position()), 0 if exclude else 1])
+            self.prompted.emit([list(p) for p in self.prompts]); self.update(); return
         if event.button() != Qt.LeftButton or not self.image_rect().contains(event.position()): return
         p = self.normalized(event.position())
         if self.mode in ('box','polygon'):
@@ -546,7 +567,29 @@ class Canvas(QWidget):
         if not any(b.id == a.id for b in self.annotations): return self.annotations+[a]
         return [a if b.id == a.id else b for b in self.annotations]
 
+    def set_proposal(self, polygon):
+        """Show the model's polygon for the current clicks, or clear it with None."""
+        self.proposal = polygon
+        self.update()
+
+    def accept_proposal(self):
+        """Add the suggested polygon as a real annotation; the tool stays ready for the next object."""
+        if not self.proposal: return False
+        a = Annotation(self.label, 'polygon', deepcopy(self.proposal))
+        errors = validate(a, set(self.colors))
+        if errors: self.message.emit(errors[0]); return False
+        placed = self._placed(a)
+        redrawn = self.redraw_id is not None
+        self.selection = a.id
+        self.prompts = []; self.proposal = None; self.redraw_id = None
+        self.edited.emit(placed)
+        self.selected.emit(a.id)
+        if redrawn: self._apply_mode('select')
+        self.update()
+        return True
+
     def finish_polygon(self):
+        if self.mode == 'smart': self.accept_proposal(); return
         if not self.points: return
         a = Annotation(self.label,'polygon',deepcopy(self.points))
         redrawn = self.redraw_id is not None
@@ -561,8 +604,12 @@ class Canvas(QWidget):
         self.update()
 
     def remove_last_point(self):
-        """Step back one vertex of the polygon being drawn."""
+        """Step back one vertex of the polygon being drawn, or one smart-polygon click."""
         if self.points: self.points.pop(); self.update()
+        elif self.prompts:
+            self.prompts.pop()
+            if not self.prompts: self.proposal = None
+            self.prompted.emit([list(p) for p in self.prompts]); self.update()
 
     def mouseDoubleClickEvent(self, event):
         if self.mode != 'select' or self.image is None: return
@@ -593,6 +640,7 @@ class Canvas(QWidget):
 
     def _reset_drawing(self):
         self.points = []; self.drag = None; self.preview = None; self.redraw_id = None
+        self.prompts = []; self.proposal = None
 
     def cancel(self):
         redrawing = self.redraw_id is not None
@@ -604,7 +652,7 @@ class Canvas(QWidget):
 
     def event(self, event):
         # Claim Backspace while a polygon is being drawn, ahead of any window shortcut on it.
-        if event.type() == QEvent.ShortcutOverride and event.key() == Qt.Key_Backspace and self.points:
+        if event.type() == QEvent.ShortcutOverride and event.key() == Qt.Key_Backspace and (self.points or self.prompts):
             event.accept(); return True
         return super().event(event)
 
@@ -614,7 +662,7 @@ class Canvas(QWidget):
                 self.space = True
                 if not self.drag: self.setCursor(Qt.OpenHandCursor)
             event.accept(); return
-        if event.key() == Qt.Key_Backspace and self.points:
+        if event.key() == Qt.Key_Backspace and (self.points or self.prompts):
             self.remove_last_point(); event.accept(); return
         super().keyPressEvent(event)
 
